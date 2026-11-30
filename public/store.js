@@ -1,6 +1,7 @@
 // Local storage of all app data. Works fully offline; nothing is sent to the server except recipe requests.
 
 import { migrateBringToTodos } from "./shared/plan.js";
+import { cleanBuckets } from "./shared/buckets.js";
 
 const KEY = "familyMealPlanner.v1";
 const STORES = ["Indian grocery", "Supermarket", "Costco", "HEB", "Trader Joe's", "Kroger"];
@@ -18,6 +19,7 @@ export function defaultState() {
     todos: [],
     frozen: [],        // what's in the freezer: { id, name, qty, unit, date (when it went in), note }
     reminders: [],
+    buckets: [],       // recipe buckets: each person's own list (primary) and ideas (recommended), see shared/buckets.js
     notified: {},
     settings: { schoolNutFree: false, kidName: "", babyName: "", airFryer: "", oven: false, moreStores: true },   // airFryer: "dual" (two baskets), "single" or ""
     updatedAt: null,   // last change made in the app; family sync uses it to tell a used phone from a new one
@@ -44,6 +46,7 @@ function sanitize(data) {
   out.shopping = out.shopping.filter((i) => typeof i.name === "string");
   out.frozen = out.frozen.filter((i) => typeof i.name === "string");
   out.reminders = out.reminders.filter((r) => typeof r.title === "string" && typeof r.date === "string");
+  out.buckets = cleanBuckets(out.buckets) || [];
   for (const [key, day] of Object.entries(out.days)) {
     if (!day || typeof day !== "object" || Array.isArray(day)) { delete out.days[key]; continue; }
     if (!day.meals || typeof day.meals !== "object") day.meals = {};

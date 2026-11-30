@@ -11,6 +11,10 @@ export const SLOTS = [
   { id: "kid_lunchbox", who: "kid", label: "School lunchbox", schoolOnly: true },
   { id: "kid_snack", who: "kid", label: "Snack box / after school" },
   { id: "family_dinner", who: "family", label: "Family dinner" },
+  // The grown-ups' own breakfast and lunch, planned from their recipe bucket (see buckets.js).
+  // Only shown and counted when buckets are on: slotsFor(key, { adults: true }).
+  { id: "adult_breakfast", who: "family", label: "Breakfast (us)", adults: true },
+  { id: "adult_lunch", who: "family", label: "Lunch (us)", weekendLabel: "Lunch (everyone)", adults: true },
 ];
 
 // The day panel groups meals into these collapsible sections, in this order.
@@ -25,9 +29,13 @@ export const MEAL_GROUPS = [
 export function whoLabel(who, settings = {}, { age = false } = {}) {
   const kid = String(settings?.kidName || "").trim();
   const baby = String(settings?.babyName || "").trim();
-  if (who === "kid") return kid ? (age ? `${kid} (4 yrs)` : kid) : "4-year-old";
-  if (who === "baby") return baby ? (age ? `${baby} (8 months)` : baby) : age ? "8-month-old" : "Baby";
+  // Ages are typed in Profile ("5 yrs", "11 months"); without them the labels keep the ages the app started with.
+  const kidAge = String(settings?.kidAge || "").trim() || "4 yrs";
+  const babyAge = String(settings?.babyAge || "").trim() || "8 months";
+  if (who === "kid") return kid ? (age ? `${kid} (${kidAge})` : kid) : settings?.kidAge ? `Kid (${kidAge})` : "4-year-old";
+  if (who === "baby") return baby ? (age ? `${baby} (${babyAge})` : baby) : settings?.babyAge ? (age ? `Baby (${babyAge})` : "Baby") : age ? "8-month-old" : "Baby";
   if (who === "both") return kid && baby ? `${kid} and ${baby}` : "Both kids";
+  if (who === "adults") return "Us (adults)";
   return "Family";
 }
 
@@ -81,8 +89,9 @@ export function unapproveDay(day) {
   return day;
 }
 
-export function slotsFor(key) {
-  return SLOTS.filter((s) => !s.schoolOnly || isSchoolDay(key));
+export function slotsFor(key, { adults = false } = {}) {
+  return SLOTS.filter((s) => (!s.schoolOnly || isSchoolDay(key)) && (adults || !s.adults))
+    .map((s) => (s.weekendLabel && !isSchoolDay(key) ? { ...s, label: s.weekendLabel } : s));
 }
 
 // To-dos for the kids on a date ({ id, text, who, date, time, done }), timed ones first.

@@ -17,6 +17,7 @@ import { foodArt } from "./shared/food-art.js";
 import { lunchTurn } from "./shared/lunch-rotation.js";
 import { AGE_SECTIONS, SECTION_MEALS, REGULAR_GAP_DAYS, regularsFor, isRegular, toggleRegular, ageSection, regularsFirst } from "./shared/regulars.js";
 import { familyRecipesIn, familyRecipesForSlot, isFamilyRecipe, familyRecipeFrom, familyRecipeFields, familyRecipeProblems, upsertFamilyRecipe, FAMILY_MEALS, MORNING_KINDS, approvedWeeks, APPROVED_WEEKS_MIN, weekHistory, vegUsedInWeek, headlineVeg, newVegFirst, preferredFirst } from "./shared/family-recipes.js";
+import { BUCKET_WHO, BUCKET_MEALS, starterBuckets, kitchenOf, shortOf, itemSafety, bucketOf, nextOrder, reorder, moveItem, recommendedFor, promoteBookIdea, planWeek, mealFromEntry, bucketItemProblems, bucketItemFrom } from "./shared/buckets.js";
 import { SLOTS, emptyDay, getDay, dayHasPlan, markEdited, approveDay, unapproveDay, slotsFor, todosOn, MEAL_GROUPS, whoLabel, slotLabel, remindersOn, pendingFor, dayStatus } from "./shared/plan.js";
 
 const state = load();
@@ -48,7 +49,8 @@ const ui = {
   gen: { forWhom: "both", mealType: "", notes: "", quick: false },
   cookVeg: [],            // vegetables picked in "Cook by vegetable"
   cookQuick: true,        // ...and only the ones ready in QUICK_MINUTES
-  age: { who: "kid", meal: "", all: false },   // Recipes by age: whose section, which meal, and the whole list or the first few
+  age: { who: "kid", meal: "", all: false },
+  bucket: { who: "kid", meal: "lunchbox", more: false },   // Buckets tab: whose bucket, which meal, more ideas   // Recipes by age: whose section, which meal, and the whole list or the first few
   confirmUnsafe: null,    // date whose unsafe plan the parent was warned about
   // The week-planning chat: what the parent and Claude said (shown), and the turns sent to Claude.
   chat: { shown: [], turns: [], busy: false, controller: null },
@@ -771,7 +773,7 @@ function setTab(tab) {
 
 function render() {
   renderHeader();
-  const fn = { calendar: renderCalendar, recipes: renderRecipes, shopping: renderShopping, frozen: renderFrozen, reminders: renderReminders }[ui.tab];
+  const fn = { calendar: renderCalendar, buckets: renderBuckets, recipes: renderRecipes, shopping: renderShopping, frozen: renderFrozen, reminders: renderReminders }[ui.tab];
   fn();
 }
 
@@ -1444,6 +1446,8 @@ function slotRow(s, day, issues) {
       ${m?.title && ui.selected >= TODAY ? `<button class="iconbtn" data-action="swap-meal" data-slot="${s.id}" data-testid="swap-meal" title="Another idea" aria-label="Another idea for ${esc(slotLabel(s, state.settings))}">🔀</button>` : ""}
       ${m?.title ? `<button class="iconbtn" data-action="clear-slot" data-slot="${s.id}" title="Clear" aria-label="Clear ${esc(slotLabel(s, state.settings))}">✕</button>` : ""}
     </div>
+    ${m?.title && m.fromBucket ? `<span class="small muted meal-source" data-testid="meal-source" data-from="${esc(m.fromBucket)}">${m.fromBucket === "primary" ? `🧺 From ${esc(s.who === "family" ? "our" : whoLabel(s.who, state.settings) + "'s")} list` : "💡 Suggestion (not on the list yet)"}${m.served ? ` · 🥄 ${esc(m.served)}` : ""}${m.toBuy?.length ? ` · 🛒 buy ${esc(m.toBuy.join(", "))}` : ""}</span>` : ""}
+    ${s.id === "family_dinner" && bucketsOn() ? `<span class="small muted" data-testid="kid-dinner-link">👧 ${esc(whoLabel("kid", state.settings))} eats this dinner too</span>` : ""}
     ${issues[s.id] ? `<span class="small" style="color:var(--bad)" data-testid="slot-warning">⛔ ${esc(issues[s.id].messages[0])}</span>` : ""}
   </div>`;
 }
@@ -1484,7 +1488,8 @@ function renderDayPanel(key) {
   const day = getDay(state, key) || emptyDay();
   const st = dayStatus(state, key);
   const pendList = pend(key);
-  const slots = slotsFor(key);
+  // With buckets on, the grown-ups' breakfast and lunch are meals of the day too.
+  const slots = slotsFor(key, { adults: bucketsOn() || Object.keys(day.meals || {}).some((s) => s.startsWith("adult_")) });
   const hasPlan = dayHasPlan(day);
   const todos = todosOn(state, key);
   const rems = remsOn(key);
@@ -2548,6 +2553,286 @@ function checkDueReminders() {
   if (changed) save(state);
 }
 
+// ---------- recipe buckets ----------
+// Each person's own list of dishes (primary) and ideas to try (recommended), and the week planned
+// from them. The logic lives in shared/buckets.js; this is the 🧺 Buckets tab and its sheets.
+const bucketsOn = () => state.settings?.bucketMode !== false;
+const BUCKET_ICONS = { kid: "👧", baby: "👶", adults: "🧑" };
+const BUCKET_MEAL_LABELS = { breakfast: "Breakfast", lunchbox: "Lunchbox", lunch: "Lunch", snack: "Snack", dinner: "Dinner" };
+const bucketWho = (who) => (who === "adults" ? "Us (adults)" : whoLabel(who, state.settings, { age: true }));
+
+// The lists the parent gave are put in once; a list emptied on purpose stays empty.
+function seedBuckets() {
+  if (state.settings?.bucketsSeeded) return false;
+  const have = new Set(state.buckets.map((i) => i.id));
+  state.buckets.push(...starterBuckets().filter((i) => !have.has(i.id)));
+  state.settings = { ...state.settings, bucketsSeeded: true };
+  return true;
+}
+
+// What the kitchen has, for the buckets: the kitchen list, the freezer and the staples at home.
+function bucketKitchen() {
+  const gone = new Set(goneBy(state.pantry, pantryDates(), { today: TODAY, onKey: TODAY }));
+  const cold = frozenOnHand().filter((f) => f.qty == null || f.qty > 0).map((f) => f.name);
+  return kitchenOf([...state.pantry.filter((p) => !gone.has(p)), ...cold, ...staplesOn()]);
+}
+const bucketLibrary = () => [...LIBRARY, ...familyRecipesIn(state.savedRecipes)];
+const bucketRecs = (who, meal, kitchen = bucketKitchen(), limit = 10) =>
+  recommendedFor(state.buckets, bucketLibrary(), who, meal, { kitchen, staples: staplesOn(), limit });
+// A child's Never-use list and needs from Profile apply to bucket dishes too.
+const bucketAllowed = (i) => (i.who === "adults" ? true : prefProblem({ title: i.title, ingredients: [...i.needs, ...i.ready].map((n) => ({ name: String(n).split("|")[0] })) }, i.who, state.settings) || true);
+
+// The bucket plan for the week on screen (today on). When no bucket has a dish, the app's usual
+// kitchen suggestion for that meal is offered instead, so no meal is left empty when one fits.
+function bucketPlan(keys = weekDates()) {
+  const kitchen = bucketKitchen();
+  const recs = new Map();
+  const recommended = (who, meal) => { const k = who + meal; if (!recs.has(k)) recs.set(k, bucketRecs(who, meal, kitchen, 40)); return recs.get(k); };
+  const fallback = (slot, key) => {
+    const r = findRecipe(suggestionsFor(key)[slot]);
+    if (!r) return null;
+    const who = slot.startsWith("baby") ? "baby" : slot.startsWith("kid") ? "kid" : "adults";
+    return { id: `book-${r.id}`, recipeId: r.id, who, meal: slot.split("_")[1], title: r.title, needs: [], ready: [], served: "", bucket: "recommended" };
+  };
+  return planWeek({ dates: keys, items: state.buckets, kitchen, recommended, days: state.days, schoolNutFree: nutFreeOn(), allowed: bucketAllowed, fallback });
+}
+
+// Puts the bucket plan into the empty meals of the week on the calendar (waiting for approval).
+function fillWeekFromBuckets() {
+  const keys = weekDates();
+  const undo = snapshotDays(keys);
+  let swapped = 0;
+  for (const k of keys) swapped += dropUnsuitable(k);
+  const plan = bucketPlan(keys);
+  let n = 0;
+  for (const k of keys) {
+    const d = ensureDay(k);
+    let changed = false;
+    for (const [slot, entry] of Object.entries(plan.days[k] || {})) {
+      const m = mealFromEntry(entry);
+      if (!m || d.meals[slot]?.title) continue;
+      d.meals[slot] = m;
+      changed = true;
+      n++;
+    }
+    if (changed) markEdited(d);
+    delete ui.suggest[k];
+  }
+  // Anything the buckets couldn't fill gets the usual kitchen suggestion.
+  for (const k of keys) n += applySuggestions(k);
+  commit();
+  const short = plan.shopping.length ? ` ${plan.shopping.length} item${plan.shopping.length > 1 ? "s" : ""} to buy: tap 🛒 on the Buckets tab.` : "";
+  toast(n || swapped ? `Planned ${mealCount(n)} from your buckets. Approve each day when ready.${short}` : "Every meal this week is already planned.", n || swapped ? undo : null);
+}
+
+function bucketStatus(i, kitchen) {
+  const bad = itemSafety(i, { schoolNutFree: nutFreeOn() });
+  if (!bad.safe) return { s: "blocked", text: `⛔ ${bad.errors[0].message}` };
+  const pref = bucketAllowed(i);
+  if (typeof pref === "string") return { s: "blocked", text: `⛔ ${pref}` };
+  const s = shortOf(i, kitchen);
+  if (s.notReady.length) return { s: "prep", text: `🌙 Only when ${s.notReady.join(", ")} is ready` };
+  if (s.missing.length) return { s: "short", text: `🛒 Need ${s.missing.join(", ")}` };
+  return { s: "ready", text: "✅ Can make it now" };
+}
+
+function bucketRow(i, kitchen, { kind, first = false, last = false } = {}) {
+  const st = bucketStatus(i, kitchen);
+  const book = i.fromBook;
+  const actions = kind === "primary"
+    ? `<span class="row" style="gap:4px;flex-wrap:nowrap">
+        <button type="button" class="iconbtn" data-action="bucket-up" data-id="${esc(i.id)}" ${first ? "disabled" : ""} aria-label="Move ${esc(i.title)} up" data-testid="bucket-up">↑</button>
+        <button type="button" class="iconbtn" data-action="bucket-down" data-id="${esc(i.id)}" ${last ? "disabled" : ""} aria-label="Move ${esc(i.title)} down" data-testid="bucket-down">↓</button>
+        <button type="button" class="iconbtn" data-action="bucket-edit" data-id="${esc(i.id)}" aria-label="Edit ${esc(i.title)}" data-testid="bucket-edit">✏️</button></span>`
+    : `<span class="row" style="gap:4px;flex-wrap:nowrap">
+        <button type="button" class="btn sm primary" data-action="bucket-promote" data-id="${esc(i.id)}" data-testid="bucket-promote" ${st.s === "blocked" ? "disabled" : ""} aria-label="Add ${esc(i.title)} to my list">＋ Add</button>
+        ${book ? `<button type="button" class="btn sm ghost" data-action="bucket-hide" data-id="${esc(i.id)}" data-testid="bucket-hide" aria-label="Not for us: ${esc(i.title)}">✕</button>`
+          : `<button type="button" class="iconbtn" data-action="bucket-edit" data-id="${esc(i.id)}" aria-label="Edit ${esc(i.title)}" data-testid="bucket-edit">✏️</button>`}</span>`;
+  const extras = [i.addon ? "➕ add-on side" : "", i.served ? `🥄 ${i.served}` : "", book ? "from the recipe book" : ""].filter(Boolean).join(" · ");
+  return `<div class="age-row" data-testid="bucket-entry" data-id="${esc(i.id)}" data-status="${st.s}" data-source="${kind}">
+    <${i.recipeId ? `button type="button" data-action="view-recipe" data-id="${esc(i.recipeId)}"` : "div"} class="ready-item">${art(i, "sm")}<span class="grow"><strong>${esc(i.title)}</strong>
+      <span class="small" style="color:var(--${st.s === "ready" ? "ok" : st.s === "blocked" ? "bad" : "warn"})">${esc(st.text)}</span>
+      ${extras ? `<span class="small muted">${esc(extras)}</span>` : ""}</span></${i.recipeId ? "button" : "div"}>
+    ${actions}
+  </div>`;
+}
+
+const PLAN_KIND = { primary: ["🧺", "From the list"], short: ["🛒", "From the list, buy"], suggestion: ["💡", "Suggestion"], planned: ["📌", "Already planned"], gap: ["⚠️", "Nothing fits"] };
+function bucketPlanCard() {
+  const keys = weekDates();
+  const plan = bucketPlan(keys);
+  const slotName = (slot, key) => { const s = slotsFor(key, { adults: true }).find((x) => x.id === slot); return s ? slotLabel(s, state.settings) : slot; };
+  const counts = { primary: 0, short: 0, suggestion: 0, gap: 0 };
+  for (const k of keys) for (const e of Object.values(plan.days[k])) if (e.kind in counts) counts[e.kind]++;
+  const dayBlock = (k) => {
+    const rows = Object.entries(plan.days[k]).map(([slot, e]) => {
+      const [icon, label] = PLAN_KIND[e.kind];
+      const what = e.kind === "planned" ? e.title : e.item ? `${e.item.title}${e.addon ? ` + ${e.addon.title}` : ""}` : "";
+      const note = e.kind === "short" ? `buy ${e.missing.join(", ")}`
+        : e.kind === "suggestion" || e.kind === "gap" ? `${e.reason}${e.closest ? `. Closest from the list: ${e.closest.item.title} (${e.closest.why})` : ""}${e.kind === "gap" && e.ideas?.length ? `. Ideas: ${e.ideas.map((x) => `${x.item.title}${x.missing.length ? ` (needs ${x.missing.join(", ")})` : ""}`).join("; ")}` : ""}` : "";
+      return `<li data-testid="bucket-plan-slot" data-slot="${slot}" data-kind="${e.kind}"><span aria-hidden="true">${icon}</span> <span class="muted small">${esc(slotName(slot, k))}:</span> <strong>${esc(what || label)}</strong>${e.kind === "suggestion" ? ' <span class="pill">Suggestion</span>' : ""}${note ? `<br><span class="small muted">${esc(note)}</span>` : ""}</li>`;
+    }).join("");
+    const es = Object.values(plan.days[k]);
+    const n = (kind) => es.filter((e) => e.kind === kind).length;
+    const sum = [`${n("primary") + n("short")} from lists`, n("suggestion") ? `${n("suggestion")} 💡` : "", n("gap") ? `${n("gap")} ⚠️` : "", n("planned") ? `${n("planned")} planned` : ""].filter(Boolean).join(" · ");
+    const open = ui.openGroups.has(`bday-${k}`) || (k === keys[0] && !ui.closedGroups.has(`bday-${k}`));
+    return `<details class="bucket-day" data-group="bday-${k}" data-testid="bucket-plan-day" data-date="${k}" ${open ? "open" : ""}><summary><strong>${esc(prettyDate(k))}</strong>${isSchoolDay(k) ? "" : ' <span class="pill">Weekend</span>'} <span class="small muted">${esc(sum)}</span></summary><ul class="bucket-plan">${rows}</ul></details>`;
+  };
+  return section({ id: "sec-bucket-week", icon: "📅", title: "This week from your buckets", testid: "bucket-week", open: true,
+    meta: `${counts.primary + counts.short} from your lists · ${counts.suggestion} suggestion${counts.suggestion === 1 ? "" : "s"}${counts.gap ? ` · ${counts.gap} to fill` : ""}`,
+    body: `<p class="small muted" style="margin:8px 0">${esc(prettyDate(keys[0]))} to ${esc(prettyDate(keys.at(-1)))}. Each meal comes from that person's list first, going round it in your order with what's in the kitchen; a dish one or two things short is kept with them to buy; only when nothing on the list fits is a 💡 suggestion used.</p>
+      <div class="row" style="margin:8px 0;gap:8px">
+        <button type="button" class="btn primary" data-action="bucket-fill" data-testid="bucket-fill">📋 Put this week on the calendar</button>
+        ${plan.shopping.length ? `<button type="button" class="btn" data-action="bucket-shop" data-testid="bucket-shop">🛒 Add ${plan.shopping.length} to shopping</button>` : ""}
+      </div>
+      ${plan.prep.length ? `<div class="notice small" data-testid="bucket-prep">🌙 ${plan.prep.map((p) => esc(p.text)).join("<br>🌙 ")}</div>` : ""}
+      <div data-testid="bucket-plan">${keys.map(dayBlock).join("")}</div>` });
+}
+
+function renderBuckets() {
+  const view = $("#view-buckets");
+  const b = ui.bucket;
+  const meals = BUCKET_MEALS[b.who];
+  if (!meals.includes(b.meal)) b.meal = meals[0];
+  const kitchen = bucketKitchen();
+  const primary = bucketOf(state.buckets, b.who, b.meal, "primary");
+  const recs = bucketRecs(b.who, b.meal, kitchen, b.more ? 30 : 10);
+  const needNames = !String(state.settings.kidName || "").trim() || !String(state.settings.babyName || "").trim() || !state.settings.kidAge || !state.settings.babyAge;
+  view.innerHTML = `
+    <div class="card" data-testid="buckets-intro">
+      <div class="row between"><h2>🧺 Recipe buckets</h2>
+        <label class="chk small" style="min-height:0"><input type="checkbox" data-action="bucket-mode" data-testid="bucket-mode" ${bucketsOn() ? "checked" : ""}> Plan from my buckets</label></div>
+      <p class="small muted">Each person has <strong>My list</strong> (the dishes you make for them) and <strong>Recommended</strong> (ideas to try). Tap ＋ Add on an idea to put it on the list. ${bucketsOn() ? "📋 Fill the week on the calendar plans from these lists." : "Turned off: 📋 Fill the week uses the usual kitchen suggestions."}</p>
+      ${needNames ? `<form data-form="bucket-names" class="stack" data-testid="bucket-names" style="margin-top:8px">
+        <div class="row" style="gap:8px"><input name="kidName" placeholder="School-going child's name" value="${esc(state.settings.kidName || "")}" maxlength="30" class="grow" aria-label="Older child's name"><input name="kidAge" placeholder="Age, e.g. 5 yrs" value="${esc(state.settings.kidAge || "")}" maxlength="20" style="width:130px" aria-label="Older child's age"></div>
+        <div class="row" style="gap:8px"><input name="babyName" placeholder="Baby's name" value="${esc(state.settings.babyName || "")}" maxlength="30" class="grow" aria-label="Baby's name"><input name="babyAge" placeholder="Age, e.g. 11 months" value="${esc(state.settings.babyAge || "")}" maxlength="20" style="width:130px" aria-label="Baby's age"></div>
+        <button class="btn sm primary" data-testid="bucket-names-save">Save names</button></form>` : ""}
+    </div>
+    <div class="card">
+      <div class="seg" role="group" aria-label="Whose bucket" data-testid="bucket-people">${BUCKET_WHO.map((w) =>
+        `<button type="button" aria-pressed="${w === b.who}" data-action="bucket-who" data-who="${w}" data-testid="bucket-person-${w}">${BUCKET_ICONS[w]} ${esc(bucketWho(w))}</button>`).join("")}</div>
+      <div class="chips" style="margin-top:8px" data-testid="bucket-meals">${meals.map((m) =>
+        `<button type="button" class="chip add veg${m === b.meal ? " on" : ""}" aria-pressed="${m === b.meal}" data-action="bucket-meal" data-meal="${m}" data-testid="bucket-meal-${m}">${esc(BUCKET_MEAL_LABELS[m])} <span class="muted">${bucketOf(state.buckets, b.who, m).length}</span></button>`).join("")}
+        ${b.who === "kid" ? `<button type="button" class="chip add" data-action="bucket-dinner-link" data-testid="bucket-kid-dinner">Dinner: same as ours →</button>` : ""}</div>
+      ${b.who === "kid" && b.meal === "lunchbox" ? '<p class="small muted" style="margin-top:6px">Lunchbox is Monday to Friday. At the weekend lunch is the grown-ups\' lunch.</p>' : ""}
+      <h3 class="day-h" style="margin-top:12px">My list <span class="muted small">${primary.length}</span></h3>
+      <div class="ready-list" data-testid="bucket-primary">${primary.map((i, n) => bucketRow(i, kitchen, { kind: "primary", first: n === 0, last: n === primary.length - 1 })).join("") || `<p class="small muted" data-testid="bucket-primary-empty">Nothing on this list yet: the plan uses the recommended ideas below as suggestions. Tap ＋ Add on the ones you make.</p>`}</div>
+      <div class="row" style="margin-top:8px"><button type="button" class="btn sm" data-action="bucket-add" data-bucket="primary" data-testid="bucket-add">＋ Add my own dish</button></div>
+      <h3 class="day-h" style="margin-top:16px">Recommended <span class="muted small">${recs.length}</span></h3>
+      <div class="ready-list" data-testid="bucket-recommended">${recs.map((i) => bucketRow(i, kitchen, { kind: "recommended" })).join("") || '<p class="small muted">No ideas for this meal in the recipe book yet.</p>'}</div>
+      <div class="row" style="margin-top:8px;gap:8px">
+        ${recs.length >= 10 ? `<button type="button" class="btn sm" data-action="bucket-more" data-testid="bucket-more">${b.more ? "Show fewer" : "Show more ideas"}</button>` : ""}
+        <button type="button" class="btn sm ghost" data-action="bucket-add" data-bucket="recommended" data-testid="bucket-add-idea">＋ Save an idea to try</button>
+      </div>
+    </div>
+    ${bucketPlanCard()}`;
+}
+
+// The sheet to add a dish to a bucket, or edit one.
+function bucketSheet(it = null, { bucket = "primary" } = {}) {
+  const who = it?.who || ui.bucket.who;
+  const meal = it?.meal || ui.bucket.meal;
+  const f = it || { title: "", needs: [], ready: [], served: "", addon: false, bucket };
+  const mealOpts = BUCKET_WHO.flatMap((w) => BUCKET_MEALS[w].map((m) => [`${w}.${m}`, `${bucketWho(w)}: ${BUCKET_MEAL_LABELS[m]}`]));
+  sheet("bucket-sheet", `<form data-form="bucket-item" class="stack" ${it ? `data-id="${esc(it.id)}"` : ""} data-testid="bucket-form">
+    <div class="row between"><h2>${it ? `✏️ ${esc(it.title)}` : "🧺 Add a dish"}</h2><button type="button" class="iconbtn lg" data-sheet-close aria-label="Close">✕</button></div>
+    <input type="text" name="title" placeholder="Dish (e.g. Egg corn rice)" required maxlength="80" value="${esc(f.title)}" aria-label="Dish" data-testid="bucket-title" class="big-input" autocomplete="off">
+    <label class="field"><span>For</span><select name="slot" data-testid="bucket-slot">${mealOpts.map(([v, l]) => `<option value="${v}" ${v === `${who}.${meal}` ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+    <label class="field"><span>What it takes from the kitchen (comma between, "jelly|jam" for either)</span><input type="text" name="needs" value="${esc((f.needs || []).join(", "))}" placeholder="bread, cucumber, cheese spread" data-testid="bucket-needs"></label>
+    <label class="field"><span>Only when this is ready (optional)</span><input type="text" name="ready" value="${esc((f.ready || []).join(", "))}" placeholder="cooked rice, pasta sauce, homemade cookies" data-testid="bucket-ready"></label>
+    <label class="field"><span>How it's served (for the baby: steamed, mashed, soaked soft)</span><input type="text" name="served" value="${esc(f.served || "")}" maxlength="120" data-testid="bucket-served"></label>
+    <label class="chk full small" style="min-height:0"><input type="checkbox" name="addon" ${f.addon ? "checked" : ""} data-testid="bucket-addon"> An add-on side for the lunchbox (like nuggets), not a lunch by itself</label>
+    <div class="field"><span>List</span>${chipRadios("bucket", [["primary", "My list"], ["recommended", "Ideas to try"]], f.bucket === "recommended" ? "recommended" : "primary", "bucket-kind")}</div>
+    <div class="notice small" data-testid="bucket-problems" hidden></div>
+    <button class="btn primary big" data-testid="bucket-save">${it ? "Save" : "Add"}</button>
+    ${it ? `<button type="button" class="btn danger big" data-action="bucket-delete" data-id="${esc(it.id)}" data-testid="bucket-delete">Remove from the bucket</button>` : ""}
+  </form>`);
+  if (!it) $("[data-testid=bucket-title]")?.focus();
+}
+
+function findBucketIdea(id) {
+  const own = state.buckets.find((i) => i.id === id);
+  if (own) return own;
+  if (!id.startsWith("book-")) return null;
+  return bucketRecs(ui.bucket.who, ui.bucket.meal, bucketKitchen(), 200).find((i) => i.id === id) || null;
+}
+
+function bucketClick(a, el) {
+  const id = el.dataset.id;
+  switch (a) {
+    case "bucket-who": ui.bucket.who = el.dataset.who; ui.bucket.more = false; render(); return true;
+    case "bucket-meal": ui.bucket.meal = el.dataset.meal; ui.bucket.more = false; render(); return true;
+    case "bucket-dinner-link": ui.bucket.who = "adults"; ui.bucket.meal = "dinner"; render(); return true;
+    case "bucket-more": ui.bucket.more = !ui.bucket.more; render(); return true;
+    case "bucket-add": bucketSheet(null, { bucket: el.dataset.bucket }); return true;
+    case "bucket-edit": { const it = state.buckets.find((i) => i.id === id); if (it) bucketSheet(it); return true; }
+    case "bucket-up": case "bucket-down": if (reorder(state.buckets, id, a === "bucket-up" ? -1 : 1)) commit(); return true;
+    case "bucket-fill": fillWeekFromBuckets(); return true;
+    case "bucket-shop": {
+      const plan = bucketPlan();
+      const added = addToShopping(plan.shopping.map((x) => ({ name: x.name, key: `bucket|${x.date}|${normName(x.name)}`, source: `${prettyDate(x.date)}: ${x.for}` })), "Buckets");
+      commit();
+      toast(added ? `Added ${added} item${added > 1 ? "s" : ""} to the shopping list.` : "Already on the shopping list.");
+      return true;
+    }
+    case "bucket-promote": case "bucket-hide": {
+      const it = findBucketIdea(id);
+      if (!it) return true;
+      const kind = a === "bucket-promote" ? "primary" : "hidden";
+      if (kind === "primary") {
+        const st = itemSafety(it, { schoolNutFree: nutFreeOn() });
+        if (!st.safe) { toast(`Not added: ${st.errors[0].message}`); return true; }
+      }
+      const undoList = structuredClone(state.buckets);
+      if (it.fromBook) state.buckets.push(promoteBookIdea(it, state.buckets, kind));
+      else moveItem(state.buckets, it.id, kind);
+      commit();
+      toast(kind === "primary" ? `Added ${it.title} to the list.` : `${it.title} won't be offered again.`, () => { state.buckets = undoList; commit(); });
+      return true;
+    }
+    case "bucket-delete": {
+      const at = state.buckets.findIndex((i) => i.id === id);
+      if (at < 0) return true;
+      const [it] = state.buckets.splice(at, 1);
+      el.closest("dialog")?.close();
+      commit();
+      toast(`Removed ${it.title}.`, () => { if (!state.buckets.some((x) => x.id === it.id)) state.buckets.splice(at, 0, it); commit(); });
+      return true;
+    }
+  }
+  return false;
+}
+
+function bucketSubmit(kind, form) {
+  const f = form.elements;
+  if (kind === "bucket-names") {
+    state.settings = { ...state.settings, kidName: f.kidName.value.trim(), babyName: f.babyName.value.trim(), kidAge: f.kidAge.value.trim(), babyAge: f.babyAge.value.trim() };
+    commit();
+    toast("Names saved.");
+    return true;
+  }
+  if (kind !== "bucket-item") return false;
+  const [who, meal] = String(f.slot.value).split(".");
+  const fields = { title: f.title.value, who, meal, needs: f.needs.value, ready: f.ready.value, served: f.served.value, addon: f.addon.checked, bucket: f.bucket.value };
+  const box = form.querySelector("[data-testid=bucket-problems]");
+  const show = (msgs) => { box.textContent = msgs.join(" "); box.hidden = false; box.scrollIntoView({ block: "center", behavior: "smooth" }); };
+  const problems = bucketItemProblems(fields);
+  if (problems.length) return show(problems), true;
+  const prev = form.dataset.id ? state.buckets.find((i) => i.id === form.dataset.id) : null;
+  const item = bucketItemFrom(fields, { prev });
+  if (!prev || prev.who !== item.who || prev.meal !== item.meal || prev.bucket !== item.bucket) item.order = nextOrder(state.buckets, item.who, item.meal);
+  // Everything going into a child's bucket is checked first: the baby rules, the nut-free school, the Never-use list.
+  const st = itemSafety(item, { schoolNutFree: nutFreeOn() });
+  const pref = bucketAllowed(item);
+  if (!st.safe || typeof pref === "string") return show([st.errors[0]?.message || `It ${pref}.`]), true;
+  if (prev) Object.assign(prev, item); else state.buckets.push(item);
+  form.closest("dialog")?.close();
+  ui.bucket.who = item.who; ui.bucket.meal = item.meal;
+  commit();
+  toast(`${prev ? "Saved" : "Added"} ${item.title}.`);
+  return true;
+}
+
 // ---------- events ----------
 document.addEventListener("click", (e) => {
   const tab = e.target.closest(".tabs button");
@@ -2562,6 +2847,7 @@ document.addEventListener("click", (e) => {
   if (!el || el.tagName === "INPUT" && el.type !== "button") return;
   const a = el.dataset.action;
   const day = () => ensureDay(ui.selected);
+  if (a.startsWith("bucket-") && a !== "bucket-mode" && bucketClick(a, el)) return;
   switch (a) {
     case "select-day": {
       const prev = ui.selected;
@@ -2604,7 +2890,7 @@ document.addEventListener("click", (e) => {
     case "view-recipe": { const r = findRecipe(el.dataset.id); if (r) recipeDialog(r); break; }
     case "more-picks": ui.morePicks = true; render(); break;
     case "open-profile": profileDialog(); break;
-    case "fill-week": fillWeek(); break;
+    case "fill-week": if (bucketsOn()) fillWeekFromBuckets(); else fillWeek(); break;
     case "clear-week": clearWeek(); break;
     case "plan-chat": planChatSheet(); break;
     case "open-ai-key": $("dialog[data-testid=plan-chat]")?.close(); profileDialog({ focusKey: true }); break;
@@ -2818,6 +3104,7 @@ document.addEventListener("change", (e) => {
   const a = el.dataset?.action;
   if (!a) return;
   switch (a) {
+    case "bucket-mode": state.settings = { ...state.settings, bucketMode: el.checked }; commit(); toast(el.checked ? "📋 Fill the week now plans from your buckets." : "📋 Fill the week uses the usual kitchen suggestions."); break;
     case "slot": {
       const d = ensureDay(ui.selected);
       const title = el.value.trim();
@@ -2894,6 +3181,7 @@ document.addEventListener("submit", (e) => {
   if (!kind) return;
   e.preventDefault();
   const f = form.elements;
+  if (bucketSubmit(kind, form)) return;
   switch (kind) {
     case "add-sched": {
       const text = f.text.value.trim();
@@ -3159,7 +3447,8 @@ window.addEventListener("offline", () => { ui.ai = "unreachable"; renderHeader()
 // ---------- start ----------
 const initialTab = location.hash.replace("#", "");
 if (stampUndated()) save(state, { now: true });   // a quiet save: it doesn't count as an edit for family sync
-setTab(["calendar", "recipes", "shopping", "frozen", "reminders"].includes(initialTab) ? initialTab : "calendar");
+if (seedBuckets()) save(state, { now: true });
+setTab(["calendar", "buckets", "recipes", "shopping", "frozen", "reminders"].includes(initialTab) ? initialTab : "calendar");
 onChange(() => { renderSyncButtons(); cloud.pushSoon(); });
 startFamilySync();
 maybeShowLogin();

@@ -91,16 +91,16 @@ body.locked { overflow: hidden; }
 
 .tabs {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 6;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   background: var(--surface-blur); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
   border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   padding: 4px 4px env(safe-area-inset-bottom);
 }
 .tabs button {
-  border: 0; background: none; padding: 6px 2px 8px; font-size: .8rem; color: var(--muted);
+  border: 0; background: none; padding: 6px 2px 8px; font-size: .74rem; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis;
   display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 60px;
 }
-.tabs button span { font-size: 1.3rem; width: 56px; height: 32px; display: grid; place-items: center; border-radius: 999px; transition: background .2s, transform .2s; }
+.tabs button span { font-size: 1.3rem; width: min(56px, 100%); height: 32px; display: grid; place-items: center; border-radius: 999px; transition: background .2s, transform .2s; }
 .tabs button[aria-selected="true"] { color: var(--brand); font-weight: 700; }
 .tabs button[aria-selected="true"] span { background: var(--brand-soft); transform: translateY(-1px); }
 @media (min-width: 900px) {
@@ -683,3 +683,13 @@ dialog::backdrop { background: rgb(30 15 5 / .45); -webkit-backdrop-filter: blur
 .view:has(.quick-add) > .fab span { font-size: 1.8rem; }
 /* Name and count share the top line so the dish names below get the full width */
 .meal-group .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+
+/* Recipe buckets: the week planned from each person's list */
+.bucket-day { padding: 8px 0; border-top: 1px solid var(--line); }
+.bucket-day summary { cursor: pointer; padding: 4px 0; list-style: none; }
+.bucket-day[open] summary { margin-bottom: 4px; }
+[data-testid=bucket-entry] .ready-item { min-width: 0; }
+.bucket-plan { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.bucket-plan li { line-height: 1.35; }
+.bucket-plan li[data-kind="gap"] strong { color: var(--warn); }
+.meal-source { font-size: .8rem; }

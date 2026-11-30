@@ -11,7 +11,7 @@ import { SYSTEM as RECIPE_RULES } from "./ai-prompt.js";
 import { prefProblem } from "./preferences.js";
 import { fitsMorning } from "./recipes.js";
 
-export const SLOT_IDS = SLOTS.map((s) => s.id);
+export const SLOT_IDS = SLOTS.filter((s) => !s.adults).map((s) => s.id);
 // How many days from the start of the week on screen the chat may plan: this week and the next.
 export const WINDOW_DAYS = 14;
 
@@ -122,7 +122,7 @@ export function contextText({ today, window, days = {}, refOf = () => "", pantry
   lines.push("", "Current plan:");
   for (const k of window.dates) {
     const day = days[k];
-    const slots = SLOTS.filter((s) => !s.schoolOnly || isSchoolDay(k));
+    const slots = SLOTS.filter((s) => (!s.schoolOnly || isSchoolDay(k)) && !s.adults);
     const planned = slots.filter((s) => day?.meals?.[s.id]?.title).map((s) => {
       const m = day.meals[s.id];
       const ref = refOf(m);
