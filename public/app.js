@@ -2668,7 +2668,8 @@ function bucketPlanCard() {
     const rows = Object.entries(plan.days[k]).map(([slot, e]) => {
       const [icon, label] = PLAN_KIND[e.kind];
       const what = e.kind === "planned" ? e.title : e.item ? `${e.item.title}${e.addon ? ` + ${e.addon.title}` : ""}` : "";
-      const note = e.kind === "short" ? `buy ${e.missing.join(", ")}`
+      const note = e.kind === "primary" ? (e.skipped || []).map((x) => `${x.item.title} left out: ${x.why.replace(/\.$/, "")}`).join(". ")
+        : e.kind === "short" ? [`buy ${e.missing.join(", ")}`, ...(e.skipped || []).map((x) => `${x.item.title} left out: ${x.why.replace(/\.$/, "")}`)].join(". ")
         : e.kind === "suggestion" || e.kind === "gap" ? `${e.reason}${e.closest ? `. Closest from the list: ${e.closest.item.title} (${e.closest.why})` : ""}${e.kind === "gap" && e.ideas?.length ? `. Ideas: ${e.ideas.map((x) => `${x.item.title}${x.missing.length ? ` (needs ${x.missing.join(", ")})` : ""}`).join("; ")}` : ""}` : "";
       return `<li data-testid="bucket-plan-slot" data-slot="${slot}" data-kind="${e.kind}"><span aria-hidden="true">${icon}</span> <span class="muted small">${esc(slotName(slot, k))}:</span> <strong>${esc(what || label)}</strong>${e.kind === "suggestion" ? ' <span class="pill">Suggestion</span>' : ""}${note ? `<br><span class="small muted">${esc(note)}</span>` : ""}</li>`;
     }).join("");

@@ -144,13 +144,14 @@ export function kitchenOf(names) {
     if (k.endsWith("s")) set.add(k.slice(0, -1));
   }
   const all = [...set];
-  const hasOne = (name) => {
-    const n = normName(name);
+  const hasName = (n) => {
     if (!n) return false;
     if (set.has(n) || set.has(n.replace(/e?s$/, ""))) return true;
     const re = new RegExp(`(^|[\\s/-])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}s?($|[\\s/-])`);
     return all.some((k) => re.test(k));
   };
+  // By the shopping list's name ("jam" is "mixed berry jam" there) and as typed ("jam" in "mixed fruit jam").
+  const hasOne = (name) => hasName(normName(name)) || hasName(String(name || "").toLowerCase().trim());
   return { has: (need) => String(need).split("|").some((alt) => hasOne(alt.trim())), size: set.size };
 }
 
@@ -316,7 +317,8 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
       const done = (entry, id) => { plan[slot] = entry; use(id, key); takenToday.add(id); };
       const pick = order(fits)[0];
       if (pick) {
-        const entry = { kind: "primary", item: pick };
+        // Dishes left out for safety (PB&J at a nut-free school) are kept, so the plan can say why.
+        const entry = { kind: "primary", item: pick, skipped: skipped.filter((x) => !x.missing) };
         // The add-on side (nuggets) on a few lunchbox days, never two days running, when it's in the kitchen.
         if (meal === "lunchbox") {
           const side = primary.find((i) => i.addon && !why(i) && !shortOf(i, k).missing.length && !shortOf(i, k).notReady.length);
@@ -328,7 +330,7 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
       const shortPick = order(shortOnes.map((x) => x.i))[0];
       if (shortPick) {
         const missing = shortOnes.find((x) => x.i === shortPick).missing;
-        done({ kind: "short", item: shortPick, missing }, shortPick.id);
+        done({ kind: "short", item: shortPick, missing, skipped: skipped.filter((x) => !x.missing) }, shortPick.id);
         for (const m of missing) out.shopping.push({ name: m, for: shortPick.title, date: key, who });
         continue;
       }
