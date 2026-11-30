@@ -195,3 +195,13 @@ test("BKT-16 review fixes: firm foods, kitchen names, add-on and made-ahead caps
   assert.ok(itemSafety({ who: "adults", meal: "dinner", title: "Cashew pulao", needs: ["rice", "whole cashews"], ready: [] }).warnings.length > 0);
   assert.ok(itemSafety({ who: "adults", meal: "breakfast", title: "Coffee", needs: [], ready: [] }).safe);
 });
+
+test("BKT-17 upgrading a phone that kept the buckets inside settings keeps them", async () => {
+  const { importJson } = await import("../public/store.js");
+  const saved = { ...defaultState(), settings: { ...defaultState().settings, bucketsSeeded: true, buckets: starterBuckets() } };
+  delete saved.buckets;
+  const s = importJson(JSON.stringify(saved));
+  assert.equal(s.buckets.length, starterBuckets().length);
+  assert.equal(s.settings.buckets, undefined);
+  assert.equal(JSON.parse(encode(s).meta.settings).buckets.length, starterBuckets().length);
+});

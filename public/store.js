@@ -47,6 +47,14 @@ function sanitize(data) {
   out.frozen = out.frozen.filter((i) => typeof i.name === "string");
   out.reminders = out.reminders.filter((r) => typeof r.title === "string" && typeof r.date === "string");
   out.buckets = cleanBuckets(out.buckets) || [];
+  // A phone on older code kept the family's buckets inside settings (that's how they sync). Take
+  // them out into state.buckets, or the first save after the upgrade would sync an empty list.
+  if (out.settings && "buckets" in out.settings) {
+    const kept = cleanBuckets(out.settings.buckets) || [];
+    if (!out.buckets.length) out.buckets = kept;
+    out.settings = { ...out.settings };
+    delete out.settings.buckets;
+  }
   for (const [key, day] of Object.entries(out.days)) {
     if (!day || typeof day !== "object" || Array.isArray(day)) { delete out.days[key]; continue; }
     if (!day.meals || typeof day.meals !== "object") day.meals = {};
