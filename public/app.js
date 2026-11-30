@@ -2663,6 +2663,8 @@ function bucketStatus(i, kitchen) {
   if (typeof pref === "string") return { s: "blocked", text: `⛔ ${pref}` };
   const s = shortOf(i, kitchen);
   if (s.notReady.length) return { s: "prep", text: `🌙 Only when ${s.notReady.join(", ")} is ready` };
+  // A dish typed by name only isn't bought as such: it's simply not in today.
+  if (s.missing.length === 1 && s.missing[0] === String(i.title).toLowerCase()) return { s: "short", text: "Not in the kitchen right now" };
   if (s.missing.length) return { s: "short", text: `🛒 Need ${s.missing.join(", ")}` };
   return { s: "ready", text: "✅ Can make it now" };
 }

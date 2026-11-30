@@ -418,16 +418,20 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
       const fresh = (i) => lastOn.get(i.id) !== yesterday && (uses.get(i.id) || 0) < 2;
       const okExtra = extra && !why(extra) && !takenToday.has(extra.id);
       if (okExtra && fresh(extra)) { done({ kind: "suggestion", item: extra, reason, skipped, closest, fromApp: true }, extra.id); continue; }
+      // Then, in this order: a book idea not had in the last 6 days (ready, then one or two things
+      // short), and only then a repeat (the app's pick, a ready idea, a short one). Never empty while
+      // something safe fits.
       const recReady = recs.filter(canMake);
-      if (recReady.length) { done({ kind: "suggestion", item: recReady[0], reason, skipped, closest }, recReady[0].id); continue; }
-      // Never empty while something safe fits: the app's pick even as a repeat, then a book idea one or two things short.
+      const recShortAll = recs.map((i) => ({ i, s: shortOf(i, k) })).filter(({ s }) => !s.notReady.length && s.missing.length && s.missing.length <= MAX_SHORT)
+        .sort((a, b) => a.s.missing.length - b.s.missing.length);
+      const newReady = recReady.find((i) => !avoid.has(i.id));
+      const newShort = recShortAll.find((x) => !avoid.has(x.i.id));
+      const asShort = (x) => ({ kind: "suggestion", item: x.i, missing: x.s.missing, reason, skipped, closest });
+      if (newReady) { done({ kind: "suggestion", item: newReady, reason, skipped, closest }, newReady.id); continue; }
+      if (newShort) { done(asShort(newShort), newShort.i.id); continue; }
       if (okExtra) { done({ kind: "suggestion", item: extra, reason, skipped, closest, fromApp: true }, extra.id); continue; }
-      const recShort = recs.map((i) => ({ i, s: shortOf(i, k) })).filter(({ s }) => !s.notReady.length && s.missing.length && s.missing.length <= MAX_SHORT)
-        .sort((a, b) => avoid.has(a.i.id) - avoid.has(b.i.id) || a.s.missing.length - b.s.missing.length)[0];
-      if (recShort) {
-        done({ kind: "suggestion", item: recShort.i, missing: recShort.s.missing, reason, skipped, closest }, recShort.i.id);
-        continue;
-      }
+      if (recReady.length) { done({ kind: "suggestion", item: recReady[0], reason, skipped, closest }, recReady[0].id); continue; }
+      if (recShortAll.length) { done(asShort(recShortAll[0]), recShortAll[0].i.id); continue; }
       const ideas = recs.map((i) => ({ item: i, missing: [...shortOf(i, k).notReady, ...shortOf(i, k).missing] })).sort((a, b) => a.missing.length - b.missing.length).slice(0, 3);
       plan[slot] = { kind: "gap", reason, skipped, closest, ideas };
     }
