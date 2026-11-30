@@ -17,7 +17,7 @@ import { foodArt } from "./shared/food-art.js";
 import { lunchTurn } from "./shared/lunch-rotation.js";
 import { AGE_SECTIONS, SECTION_MEALS, REGULAR_GAP_DAYS, regularsFor, isRegular, toggleRegular, ageSection, regularsFirst } from "./shared/regulars.js";
 import { familyRecipesIn, familyRecipesForSlot, isFamilyRecipe, familyRecipeFrom, familyRecipeFields, familyRecipeProblems, upsertFamilyRecipe, FAMILY_MEALS, MORNING_KINDS, approvedWeeks, APPROVED_WEEKS_MIN, weekHistory, vegUsedInWeek, headlineVeg, newVegFirst, preferredFirst } from "./shared/family-recipes.js";
-import { BUCKET_WHO, BUCKET_MEALS, starterBuckets, kitchenOf, shortOf, itemSafety, bucketOf, nextOrder, reorder, moveItem, recommendedFor, promoteBookIdea, planWeek, mealFromEntry, bucketItemProblems, bucketItemFrom } from "./shared/buckets.js";
+import { BUCKET_WHO, BUCKET_MEALS, shoppingLines, starterBuckets, kitchenOf, shortOf, itemSafety, bucketOf, nextOrder, reorder, moveItem, recommendedFor, promoteBookIdea, planWeek, mealFromEntry, bucketItemProblems, bucketItemFrom } from "./shared/buckets.js";
 import { SLOTS, emptyDay, getDay, dayHasPlan, markEdited, approveDay, unapproveDay, slotsFor, todosOn, MEAL_GROUPS, whoLabel, slotLabel, remindersOn, pendingFor, dayStatus } from "./shared/plan.js";
 
 const state = load();
@@ -739,6 +739,7 @@ function startFamilySync() {
     onRemoteChange,
     onStatus: (c) => {
       if (c.user && $("[data-testid=cloud-login]")) hideLogin();   // signed in (also after a redirect sign-in)
+      if (["signed-out", "no-family", "unavailable"].includes(c.status) && seedBuckets()) { save(state); if (ui.tab === "buckets") render(); }
       renderSyncButtons();
     },
     onNoFamily: (c, opts) => noFamilyDialog(c, opts),
@@ -751,9 +752,10 @@ function startFamilySync() {
     },
     // Two phones' lists can both have "ghee": combine same-name items after the first sync.
     tidyAfterFirstSync: (st) => {
+      const seeded = seedBuckets();
       const before = JSON.stringify(st.shopping);
       st.shopping = mergeItems(st.shopping).map((i) => ({ ...i, id: i.id || uid() }));
-      return JSON.stringify(st.shopping) !== before;
+      return seeded || JSON.stringify(st.shopping) !== before;
     },
     onFirstSync: ({ hadFamilyData, uploaded }) => {
       toast(hadFamilyData ? (uploaded ? "Synced: this phone's data was added to the family's." : "Synced with your family ✅") : "Family sync is on. This phone's data is now in the cloud ✅");
@@ -2197,7 +2199,8 @@ function shopQty(i) {
 }
 
 function shopRow(i) {
-  const meta = [shopQty(i), i.store].filter(Boolean).map(esc).join(" · ");
+  // Items the bucket plan added say which meals they are for ("for Tue: Quesadillas").
+  const meta = [shopQty(i), i.store, /^for /.test(i.source || "") ? i.source : ""].filter(Boolean).map(esc).join(" · ");
   return swipeRow({
     testid: "shop-item",
     cls: `shop-item ${i.bought ? "bought" : ""}`,
@@ -2559,11 +2562,19 @@ function checkDueReminders() {
 const bucketsOn = () => state.settings?.bucketMode !== false;
 const BUCKET_ICONS = { kid: "👧", baby: "👶", adults: "🧑" };
 const BUCKET_MEAL_LABELS = { breakfast: "Breakfast", lunchbox: "Lunchbox", lunch: "Lunch", snack: "Snack", dinner: "Dinner" };
+const shortDay = (k) => fromKey(k).toLocaleDateString(undefined, { weekday: "short" });
 const bucketWho = (who) => (who === "adults" ? "Us (adults)" : whoLabel(who, state.settings, { age: true }));
 
 // The lists the parent gave are put in once; a list emptied on purpose stays empty.
 function seedBuckets() {
-  if (state.settings?.bucketsSeeded) return false;
+  // Items seeded before the nut-free swaps and stores were added get them once.
+  let patched = false;
+  for (const it of starterBuckets()) {
+    const mine = state.buckets.find((i) => i.id === it.id);
+    if (mine && it.nutFreeSwap && !mine.nutFreeSwap) { mine.nutFreeSwap = it.nutFreeSwap; patched = true; }
+    if (mine && it.store && !mine.store) { mine.store = it.store; patched = true; }
+  }
+  if (state.settings?.bucketsSeeded) return patched;
   const have = new Set(state.buckets.map((i) => i.id));
   state.buckets.push(...starterBuckets().filter((i) => !have.has(i.id)));
   state.settings = { ...state.settings, bucketsSeeded: true };
@@ -2580,7 +2591,8 @@ const bucketLibrary = () => [...LIBRARY, ...familyRecipesIn(state.savedRecipes)]
 const bucketRecs = (who, meal, kitchen = bucketKitchen(), limit = 10) =>
   recommendedFor(state.buckets, bucketLibrary(), who, meal, { kitchen, staples: staplesOn(), limit });
 // A child's Never-use list and needs from Profile apply to bucket dishes too.
-const bucketAllowed = (i) => (i.who === "adults" ? true : prefProblem({ title: i.title, ingredients: [...i.needs, ...i.ready].map((n) => ({ name: String(n).split("|")[0] })) }, i.who, state.settings) || true);
+// The grown-ups' lunch and dinner are the older child's too, so her list applies to them.
+const bucketAllowed = (i) => (i.who === "adults" && i.meal === "breakfast" ? true : prefProblem({ title: i.title, ingredients: [...i.needs, ...i.ready].map((n) => ({ name: String(n).split("|")[0] })) }, i.who === "adults" ? "kid" : i.who, state.settings) || true);
 
 // The bucket plan for the week on screen (today on). When no bucket has a dish, the app's usual
 // kitchen suggestion for that meal is offered instead, so no meal is left empty when one fits.
@@ -2588,8 +2600,21 @@ function bucketPlan(keys = weekDates()) {
   const kitchen = bucketKitchen();
   const recs = new Map();
   const recommended = (who, meal) => { const k = who + meal; if (!recs.has(k)) recs.set(k, bucketRecs(who, meal, kitchen, 40)); return recs.get(k); };
-  const fallback = (slot, key) => {
-    const r = findRecipe(suggestionsFor(key)[slot]);
+  // The app's usual pick for the meal, stepping on (as 🔀 does) past dishes the plan already has
+  // this week. The grown-ups' lunch takes a dinner idea. The day's suggestion state is put back.
+  const fallback = (slot, key, avoid = new Set()) => {
+    const from = slot === "adult_lunch" ? "family_dinner" : slot;
+    const e = ui.suggest[key] || (ui.suggest[key] = { seed: 0, offsets: {}, picks: null });
+    const was = e.offsets[from] || 0;
+    let r = null;
+    for (let i = 0; i < 8 && !r; i++) {
+      e.offsets[from] = was + i;
+      e.picks = null;
+      const x = findRecipe(suggestionsFor(key)[from]);
+      if (x && !avoid.has(`book-${x.id}`)) r = x;
+    }
+    e.offsets[from] = was;
+    e.picks = null;
     if (!r) return null;
     const who = slot.startsWith("baby") ? "baby" : slot.startsWith("kid") ? "kid" : "adults";
     return { id: `book-${r.id}`, recipeId: r.id, who, meal: slot.split("_")[1], title: r.title, needs: [], ready: [], served: "", bucket: "recommended" };
@@ -2661,6 +2686,7 @@ const PLAN_KIND = { primary: ["🧺", "From the list"], short: ["🛒", "From th
 function bucketPlanCard() {
   const keys = weekDates();
   const plan = bucketPlan(keys);
+  const shopLines = shoppingLines(plan.shopping);
   const slotName = (slot, key) => { const s = slotsFor(key, { adults: true }).find((x) => x.id === slot); return s ? slotLabel(s, state.settings) : slot; };
   const counts = { primary: 0, short: 0, suggestion: 0, gap: 0 };
   for (const k of keys) for (const e of Object.values(plan.days[k])) if (e.kind in counts) counts[e.kind]++;
@@ -2670,7 +2696,7 @@ function bucketPlanCard() {
       const what = e.kind === "planned" ? e.title : e.item ? `${e.item.title}${e.addon ? ` + ${e.addon.title}` : ""}` : "";
       const note = e.kind === "primary" ? (e.skipped || []).map((x) => `${x.item.title} left out: ${x.why.replace(/\.$/, "")}`).join(". ")
         : e.kind === "short" ? [`buy ${e.missing.join(", ")}`, ...(e.skipped || []).map((x) => `${x.item.title} left out: ${x.why.replace(/\.$/, "")}`)].join(". ")
-        : e.kind === "suggestion" || e.kind === "gap" ? `${e.reason}${e.closest ? `. Closest from the list: ${e.closest.item.title} (${e.closest.why})` : ""}${e.kind === "gap" && e.ideas?.length ? `. Ideas: ${e.ideas.map((x) => `${x.item.title}${x.missing.length ? ` (needs ${x.missing.join(", ")})` : ""}`).join("; ")}` : ""}` : "";
+        : e.kind === "suggestion" || e.kind === "gap" ? `${e.missing?.length ? `buy ${e.missing.join(", ")}. ` : ""}${e.reason === "The list is empty" && e.kind === "suggestion" ? "" : e.reason}${e.closest ? `. Closest from the list: ${e.closest.item.title} (${e.closest.why})` : ""}${e.kind === "gap" && e.ideas?.length ? `. Ideas: ${e.ideas.map((x) => `${x.item.title}${x.missing.length ? ` (needs ${x.missing.join(", ")})` : ""}`).join("; ")}` : ""}` : "";
       return `<li data-testid="bucket-plan-slot" data-slot="${slot}" data-kind="${e.kind}"><span aria-hidden="true">${icon}</span> <span class="muted small">${esc(slotName(slot, k))}:</span> <strong>${esc(what || label)}</strong>${e.kind === "suggestion" ? ' <span class="pill">Suggestion</span>' : ""}${note ? `<br><span class="small muted">${esc(note)}</span>` : ""}</li>`;
     }).join("");
     const es = Object.values(plan.days[k]);
@@ -2684,7 +2710,7 @@ function bucketPlanCard() {
     body: `<p class="small muted" style="margin:8px 0">${esc(prettyDate(keys[0]))} to ${esc(prettyDate(keys.at(-1)))}. Each meal comes from that person's list first, going round it in your order with what's in the kitchen; a dish one or two things short is kept with them to buy; only when nothing on the list fits is a 💡 suggestion used.</p>
       <div class="row" style="margin:8px 0;gap:8px">
         <button type="button" class="btn primary" data-action="bucket-fill" data-testid="bucket-fill">📋 Put this week on the calendar</button>
-        ${plan.shopping.length ? `<button type="button" class="btn" data-action="bucket-shop" data-testid="bucket-shop">🛒 Add ${plan.shopping.length} to shopping</button>` : ""}
+        ${shopLines.length ? `<button type="button" class="btn" data-action="bucket-shop" data-testid="bucket-shop">🛒 Add ${shopLines.length} to shopping</button>` : ""}
       </div>
       ${plan.prep.length ? `<div class="notice small" data-testid="bucket-prep">🌙 ${plan.prep.map((p) => esc(p.text)).join("<br>🌙 ")}</div>` : ""}
       <div data-testid="bucket-plan">${keys.map(dayBlock).join("")}</div>` });
@@ -2770,8 +2796,10 @@ function bucketClick(a, el) {
     case "bucket-up": case "bucket-down": if (reorder(state.buckets, id, a === "bucket-up" ? -1 : 1)) commit(); return true;
     case "bucket-fill": fillWeekFromBuckets(); return true;
     case "bucket-shop": {
-      const plan = bucketPlan();
-      const added = addToShopping(plan.shopping.map((x) => ({ name: x.name, key: `bucket|${x.date}|${normName(x.name)}`, source: `${prettyDate(x.date)}: ${x.for}` })), "Buckets");
+      const lines = shoppingLines(bucketPlan().shopping, shortDay);
+      const before = state.shopping.filter((i) => !i.bought).length;
+      addToShopping(lines.map((x) => ({ name: x.name, store: x.store, key: `bucket|${normName(x.name)}`, source: `for ${x.for.join(", ")}` })), "Buckets");
+      const added = state.shopping.filter((i) => !i.bought).length - before;
       commit();
       toast(added ? `Added ${added} item${added > 1 ? "s" : ""} to the shopping list.` : "Already on the shopping list.");
       return true;
@@ -2817,7 +2845,7 @@ function bucketSubmit(kind, form) {
   const fields = { title: f.title.value, who, meal, needs: f.needs.value, ready: f.ready.value, served: f.served.value, addon: f.addon.checked, bucket: f.bucket.value };
   const box = form.querySelector("[data-testid=bucket-problems]");
   const show = (msgs) => { box.textContent = msgs.join(" "); box.hidden = false; box.scrollIntoView({ block: "center", behavior: "smooth" }); };
-  const problems = bucketItemProblems(fields);
+  const problems = bucketItemProblems(fields, state.buckets, { id: form.dataset.id || "" });
   if (problems.length) return show(problems), true;
   const prev = form.dataset.id ? state.buckets.find((i) => i.id === form.dataset.id) : null;
   const item = bucketItemFrom(fields, { prev });
@@ -3448,7 +3476,9 @@ window.addEventListener("offline", () => { ui.ai = "unreachable"; renderHeader()
 // ---------- start ----------
 const initialTab = location.hash.replace("#", "");
 if (stampUndated()) save(state, { now: true });   // a quiet save: it doesn't count as an edit for family sync
-if (seedBuckets()) save(state, { now: true });
+// Seeded now on a phone without family sync; with sync, once the family's data is in (so a
+// second phone doesn't bring back a dish the family deleted), or when there's no family to join.
+if (!cloud.getCloud().configured && seedBuckets()) save(state, { now: true });
 setTab(["calendar", "buckets", "recipes", "shopping", "frozen", "reminders"].includes(initialTab) ? initialTab : "calendar");
 onChange(() => { renderSyncButtons(); cloud.pushSoon(); });
 startFamilySync();

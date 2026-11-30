@@ -24,7 +24,7 @@ test("SYNC-01 items go to small documents: one per list, per month for to-dos an
   assert.ok(docs["days-2026-10"]["2026-10-23"]);
   assert.ok(docs.reminders.r1);
   assert.equal(Object.keys(docs).filter((d) => d.startsWith("recipes-")).length, 1);
-  assert.deepEqual(Object.keys(docs.meta).sort(), ["buckets", "frozen", "pantry", "pantryDates", "settings", "stores"]);
+  assert.deepEqual(Object.keys(docs.meta).sort(), ["frozen", "pantry", "pantryDates", "settings", "stores"]);
   for (const d of Object.keys(docs)) assert.ok(sectionOf(d), d);
   assert.equal(sectionOf("bogus"), null);
   assert.equal(docFor("todos", "x", { date: "" }), "todos-none");

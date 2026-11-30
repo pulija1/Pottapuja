@@ -1970,13 +1970,13 @@ test("E2E BUCKET-01 the Buckets tab: lists per person, add an idea, plan the wee
   const idea = await page.locator("[data-testid=bucket-recommended] [data-testid=bucket-entry]").first().getAttribute("data-id");
   await page.locator("[data-testid=bucket-recommended] [data-testid=bucket-promote]").first().click();
   assert.equal(await page.locator("[data-testid=bucket-primary] [data-testid=bucket-entry]").count(), 1);
-  // The baby's raw apple is refused without a soft way to serve it.
+  // The baby's whole grapes are refused without a soft way to serve it.
   await tid(page, "bucket-person-baby").click();
   await tid(page, "bucket-add").click();
-  await tid(page, "bucket-title").fill("Apple slices");
-  await tid(page, "bucket-needs").fill("apple");
+  await tid(page, "bucket-title").fill("Grapes");
+  await tid(page, "bucket-needs").fill("grapes");
   await tid(page, "bucket-save").click();
-  assert.match(await tid(page, "bucket-problems").innerText(), /choking/);
+  assert.match(await tid(page, "bucket-problems").innerText(), /choking/i);
   await page.keyboard.press("Escape");
   // Plan the week: lunchboxes from the list on school days only, the baby's fruit with how it's served.
   await tid(page, "bucket-fill").click();

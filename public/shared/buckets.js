@@ -35,6 +35,8 @@ export const BUCKET_KINDS = ["primary", "recommended", "hidden"];
 export const ADDON_DAYS = 3;
 // A primary dish this many items short (or fewer) is still planned, with the items to buy.
 export const MAX_SHORT = 2;
+// A batch made ahead (laddu, cookies, idli batter, cooked rice) lasts this many days of a plan.
+export const MADE_AHEAD_USES = 3;
 
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 const list = (v) => (Array.isArray(v) ? v : String(v || "").split(/[,\n]/)).map((s) => String(s).trim()).filter(Boolean);
@@ -53,11 +55,11 @@ export function starterBuckets() {
     S("kid", "lunchbox", "Mac and cheese", ["macaroni|mac and cheese|pasta", "cheese|cheddar cheese"]),
     S("kid", "lunchbox", "Pasta", ["pasta|penne|macaroni"], { ready: ["pasta sauce"] }),
     S("kid", "lunchbox", "Nuggets", ["nuggets|chicken nuggets"], { addon: true }),
-    S("kid", "snack", "Cheese with nuts", ["cheese|cheddar cheese|cheese stick", "nuts|almond|cashew|walnut|pistachio"]),
+    S("kid", "snack", "Cheese with nuts", ["cheese|cheddar cheese|cheese stick", "nuts|almond|cashew|walnut|pistachio"], { nutFreeSwap: { title: "Cheese with sunflower seeds", needs: ["cheese|cheddar cheese|cheese stick", "sunflower seeds|pumpkin seeds|crackers"] } }),
     S("kid", "snack", "Cookie", [], { ready: ["homemade cookies"] }),
     S("kid", "snack", "Laddu", [], { ready: ["laddu"] }),
-    S("kid", "snack", "Orange with nuts", ["orange|mandarin|clementine", "nuts|almond|cashew|walnut|pistachio"]),
-    S("kid", "snack", "Packed Costco snack (bar or goldfish)", ["granola bar|goldfish|snack bar"]),
+    S("kid", "snack", "Orange with nuts", ["orange|mandarin|clementine", "nuts|almond|cashew|walnut|pistachio"], { nutFreeSwap: { title: "Orange", needs: ["orange|mandarin|clementine"] } }),
+    S("kid", "snack", "Packed Costco snack (bar or goldfish)", ["granola bar|goldfish|snack bar"], { store: "Costco" }),
     S("baby", "breakfast", "Banana", ["banana"], { served: "ripe banana, mashed" }),
     S("baby", "breakfast", "Kiwi", ["kiwi"], { served: "ripe kiwi, mashed" }),
     S("baby", "breakfast", "Pear", ["pear"], { served: "ripe pear, peeled and mashed (steam it if it's firm)" }),
@@ -70,9 +72,11 @@ export function starterBuckets() {
 }
 
 // What is wrong with the add/edit form, as messages for the parent. Empty when it can be saved.
-export function bucketItemProblems(f = {}) {
+export function bucketItemProblems(f = {}, items = [], { id = "" } = {}) {
   const out = [];
   if (!String(f.title || "").trim()) out.push("Give the dish a name.");
+  const same = (items || []).find((i) => i.id !== id && i.who === f.who && i.meal === f.meal && i.bucket !== "hidden" && sameDish(i.title, f.title));
+  if (same) out.push(`${same.title} is already ${same.bucket === "primary" ? "on this list" : "in the ideas"}.`);
   if (!BUCKET_WHO.includes(f.who)) out.push("Pick who it is for.");
   else if (!BUCKET_MEALS[f.who].includes(f.meal)) out.push("Pick the meal it is for.");
   return out;
@@ -86,7 +90,8 @@ export function bucketItemFrom(f, { prev = null, now = new Date() } = {}) {
     id: prev?.id || `bk-${who}-${meal}-${slug(f.title) || "dish"}-${now.getTime().toString(36)}`,
     who, meal,
     title: String(f.title || "").trim().slice(0, 80),
-    needs: list(f.needs).slice(0, 12).map((s) => s.slice(0, 80)),
+    // A dish typed with nothing it takes ("Mango") needs itself, so it is planned only when it's in.
+    needs: (list(f.needs).length || list(f.ready).length || f.recipeId || prev?.recipeId ? list(f.needs) : [String(f.title || "").trim().toLowerCase()]).slice(0, 12).map((s) => s.slice(0, 80)),
     ready: list(f.ready).slice(0, 4).map((s) => s.slice(0, 60)),
     addon: meal === "lunchbox" && !!f.addon,
     served: String(f.served || "").trim().slice(0, 120),
@@ -147,7 +152,9 @@ export function kitchenOf(names) {
   const hasName = (n) => {
     if (!n) return false;
     if (set.has(n) || set.has(n.replace(/e?s$/, ""))) return true;
-    const re = new RegExp(`(^|[\\s/-])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}s?($|[\\s/-])`);
+    // Only as the last word of a longer name: "cheddar cheese" is cheese and "frozen chicken nuggets"
+    // is nuggets, but "pasta sauce" isn't pasta and "banana chips" aren't bananas.
+    const re = new RegExp(`(^|[\\s/-])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(e?s)?$`);
     return all.some((k) => re.test(k));
   };
   // By the shopping list's name ("jam" is "mixed berry jam" there) and as typed ("jam" in "mixed fruit jam").
@@ -159,17 +166,33 @@ export function kitchenOf(names) {
 // A need's first choice is the one shown ("corn|sweet corn" is short of "corn").
 export function shortOf(item, kitchen) {
   const first = (n) => String(n).split("|")[0].trim();
+  // A dish of the parent's with nothing listed needs itself ("Mango"), so it isn't always "ready".
+  const needs = (item.needs || []).length || (item.ready || []).length || item.recipeId || item.fromApp ? item.needs || [] : [String(item.title || "").toLowerCase()];
   return {
-    missing: (item.needs || []).filter((n) => !kitchen.has(n)).map(first),
+    missing: needs.filter((n) => !kitchen.has(n)).map(first),
     notReady: (item.ready || []).filter((n) => !kitchen.has(n)).map(first),
   };
 }
+
+// Firm foods the baby gets only when "served as" says how they are made soft. "Ripe" is enough for
+// a pear, not for an apple; grapes must be quartered or squashed.
+const COOKED = /\b(steam|cook|boil|stew|bak|pur[eé]e|mash|grat)/;
+const FIRM_FOODS = [
+  [/apple/i, COOKED],
+  [/pear/i, /\b(ripe|steam|cook|boil|stew|bak|pur[eé]e|mash|grat)/],
+  [/poha|atukulu|aval/i, /\b(soak|cook|boil|mash|pur[eé]e|porridge)/],
+  [/carrot|beetroot|sweet potato/i, COOKED],
+  [/cucumber/i, /\b(grat|pur[eé]e|peel\w* and mash)/],
+  [/grapes?/i, /\b(quarter|squash|mash|pur[eé]e)/],
+].map(([re, soft]) => Object.assign([re], { soft }));
+const FIRM_RE = /\b(apple|pear|poha|atukulu|aval|carrot|beetroot|sweet potato|cucumber|grapes?)\b/i;
 
 // Is the dish safe for who eats it, as typed (title, needs, how it is served)? A baby item is
 // checked with the baby rules (and what it is "served as"), the school lunchbox and snack box
 // with the nut-free rule when the school is nut-free.
 export function itemSafety(item, { schoolNutFree = false } = {}) {
-  if (item.who === "adults") return { safe: true, errors: [], warnings: [] };
+  // The grown-ups' breakfast is theirs alone; their lunch and dinner are the older child's too.
+  if (item.who === "adults" && item.meal === "breakfast") return { safe: true, errors: [], warnings: [] };
   const recipe = {
     title: item.title,
     ingredients: [...(item.needs || []), ...(item.ready || [])].map((n) => ({ name: String(n).split("|")[0].trim() })),
@@ -177,15 +200,35 @@ export function itemSafety(item, { schoolNutFree = false } = {}) {
     texture: item.who === "baby" ? item.served : "",
   };
   const age = item.who === "baby" ? "baby" : "kid";
-  const res = checkRecipe(recipe, { age, lunchbox: item.meal === "lunchbox" || item.meal === "snack", schoolNutFree });
+  const school = item.who === "kid" && (item.meal === "lunchbox" || item.meal === "snack");
+  const res = checkRecipe(recipe, { age, lunchbox: school, schoolNutFree });
+  if (item.meal === "snack") for (const e of res.errors) e.message = e.message.replace("the lunchbox", "the snack box");
   // Firm raw fruit and dry flakes are choking risks the word rules don't see: the baby gets them
   // only when "served as" says they are made soft (steamed, soaked, mashed, grated, ripe).
-  const firm = `${item.title} ${(item.needs || []).join(" ")}`.match(/\b(apple|pear|poha|atukulu|aval|carrot|grapes?)\b/i);
-  if (age === "baby" && firm && !/\b(steam|cook|soak|mash|grat|ripe|pur[eé]e|soft|quarter|boil)/i.test(item.served || "")) {
+  const firm = `${item.title} ${(item.needs || []).join(" ")}`.match(FIRM_RE);
+  // "not cooked", "uncooked", "no steaming" don't count as making it soft.
+  const served = String(item.served || "").toLowerCase().replace(/\b(?:not|no|never|without|isn'?t|un)\s*[a-z]+/g, " ");
+  if (age === "baby" && firm && !item.recipeId && !FIRM_FOODS.find(([re]) => re.test(firm[1])).soft.test(served)) {
     res.errors.push({ rule: "served-as", message: `Raw ${firm[1].toLowerCase()} is a choking risk for the baby: say how it is made soft (steamed and mashed, soaked, grated).`, match: firm[1] });
     res.safe = false;
   }
   return res;
+}
+
+// Two names for the same dish: "Egg corn fried rice" and "Egg corn rice", "Mini idlis" and
+// "Idly", "Cream cheese cucumber sandwich" and "Cucumber cheese spread sandwich".
+const STOP = new Set(["with", "and", "the", "a", "of", "in", "mini", "soft", "easy", "quick", "mild", "fried", "style", "home", "made", "homemade"]);
+const tokens = (t) => new Set(String(t || "").toLowerCase().replace(/\(.*?\)/g, " ").replace(/idly|iddli/g, "idli").split(/[^a-z]+/)
+  .map((w) => (w.length > 3 ? w.replace(/(es|s)$/, "") : w)).filter((w) => w && !STOP.has(w)));
+export function sameDish(a, b) {
+  const x = tokens(a), y = tokens(b);
+  if (!x.size || !y.size) return false;
+  const [small, big] = x.size <= y.size ? [x, y] : [y, x];
+  const common = [...small].filter((w) => big.has(w)).length;
+  // A one-word dish matches a name that starts with it: "Idly" is "Mini idlis with ghee", but
+  // "Rice" is not "Curd rice mash" or "Lemon rice".
+  if (small.size === 1) return common === 1 && [...big][0] === [...small][0];
+  return common / small.size >= 0.75;
 }
 
 // ---------- recommended from the recipe book ----------
@@ -218,7 +261,8 @@ export function recommendedFor(items, library, who, meal, { kitchen, staples = [
   const mine = bucketOf(items, who, meal, "recommended");
   // Book recipes already in a list, or hidden ("not for us"), for this person and meal.
   const taken = new Set((items || []).filter((i) => i.recipeId && i.who === who && i.meal === meal).map((i) => i.recipeId));
-  const book = bookIdeas(library, who, meal, { taken, staples });
+  const mineAll = (items || []).filter((i) => i.who === who && i.meal === meal && i.bucket !== "hidden");
+  const book = bookIdeas(library, who, meal, { taken, staples }).filter((r) => !mineAll.some((i) => sameDish(i.title, r.title)));
   const short = (i) => (kitchen ? shortOf(i, kitchen).missing.length + shortOf(i, kitchen).notReady.length * 2 : 0);
   book.sort((a, b) => short(a) - short(b) || a.title.localeCompare(b.title));
   return [...mine, ...book].slice(0, Math.max(limit, mine.length));
@@ -291,9 +335,12 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
       if (already?.title) {
         plan[slot] = { kind: "planned", title: already.title };
         if (already.bucketId) use(already.bucketId, key);
+        if (already.addonId) { use(already.addonId, key); addons++; }
         continue;
       }
-      const primary = bucketOf(items, who, meal, "primary");
+      // At a nut-free school a dish with a nut-free swap goes as the swap (cheese with sunflower seeds).
+      const primary = bucketOf(items, who, meal, "primary").map((i) => (schoolNutFree && i.nutFreeSwap && (meal === "lunchbox" || meal === "snack") && !itemSafety(i, { schoolNutFree }).safe
+        ? { ...i, title: i.nutFreeSwap.title, needs: i.nutFreeSwap.needs || i.needs, swappedFrom: i.title } : i));
       const mains = primary.filter((i) => !i.addon);
       const skipped = [];
       // Round the bucket: the dish waited longest (never planned first), in the parent's order;
@@ -309,13 +356,23 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
         const bad = why(i);
         if (bad) { skipped.push({ item: i, why: bad }); continue; }
         const s = shortOf(i, k);
+        // Something made ahead (laddu, cookies, cooked rice) runs out: at most MADE_AHEAD_USES days a week.
+        if (i.ready?.length && (uses.get(i.id) || 0) >= MADE_AHEAD_USES) { skipped.push({ item: i, why: "already planned enough this week", missing: [] }); continue; }
         if (s.notReady.length) { skipped.push({ item: i, why: `needs ${s.notReady.join(", ")} ready`, missing: s.notReady }); continue; }
         if (!s.missing.length) fits.push(i);
-        else if (s.missing.length <= MAX_SHORT) shortOnes.push({ i, missing: s.missing });
+        // A one-food item (a fruit) that isn't in the kitchen is just not there today, not "short".
+        else if (s.missing.length <= MAX_SHORT && ((i.needs || []).length > 1 || i.store)) shortOnes.push({ i, missing: s.missing });
         else skipped.push({ item: i, why: `needs ${s.missing.join(", ")}`, missing: s.missing });
       }
       const done = (entry, id) => { plan[slot] = entry; use(id, key); takenToday.add(id); };
-      const pick = order(fits)[0];
+      // No repeat within `gap` days while the list has other dishes: an 8-dish list goes all week
+      // without one, a 4-fruit list comes back every 4 days. A dish that is one or two things short
+      // beats a repeat; a repeat beats a suggestion.
+      const gap = Math.min(6, mains.length - 1);
+      const recent = (i) => gap > 0 && !!lastOn.get(i.id) && lastOn.get(i.id) >= addDays(key, -gap);
+      const freshFits = fits.filter((i) => !recent(i));
+      const freshShort = shortOnes.filter((x) => !recent(x.i));
+      const pick = order(freshFits)[0] || (!freshShort.length ? order(fits)[0] : null);
       if (pick) {
         // Dishes left out for safety (PB&J at a nut-free school) are kept, so the plan can say why.
         const entry = { kind: "primary", item: pick, skipped: skipped.filter((x) => !x.missing) };
@@ -327,11 +384,11 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
         done(entry, pick.id);
         continue;
       }
-      const shortPick = order(shortOnes.map((x) => x.i))[0];
+      const shortPick = order((freshShort.length ? freshShort : shortOnes).map((x) => x.i))[0];
       if (shortPick) {
         const missing = shortOnes.find((x) => x.i === shortPick).missing;
         done({ kind: "short", item: shortPick, missing, skipped: skipped.filter((x) => !x.missing) }, shortPick.id);
-        for (const m of missing) out.shopping.push({ name: m, for: shortPick.title, date: key, who });
+        for (const m of missing) out.shopping.push({ name: m, for: shortPick.title, date: key, who, store: shortPick.store || "" });
         continue;
       }
       // Nothing from the primary bucket: a recommended dish the kitchen can make, labelled a suggestion.
@@ -345,11 +402,29 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
       const canMake = (i) => { const s = shortOf(i, k); return !s.missing.length && !s.notReady.length; };
       const own = recs.filter((i) => !i.fromBook && canMake(i));
       if (own.length) { done({ kind: "suggestion", item: own[0], reason, skipped, closest }, own[0].id); continue; }
-      const extra = fallback?.(slot, key);
+      // The grown-ups' lunch with nothing on their list: last night's dinner, eaten as leftovers.
+      if (who === "adults" && meal === "lunch" && lastDinner) {
+        const left = { id: `leftover-${slug(lastDinner)}`, who, meal, title: `Leftover ${lastDinner.replace(/\s*\(.*?\)/g, "")}`, needs: [], ready: [], served: "", bucket: "recommended" };
+        done({ kind: "suggestion", item: left, reason: "Leftovers from last night's dinner", skipped, closest }, left.id);
+        continue;
+      }
+      // Dishes of the last 6 days and today's, which the app's pick should not repeat.
+      const avoid = new Set([...takenToday, ...[...lastOn].filter(([, d]) => d >= addDays(key, -6)).map(([id]) => id)]);
+      const extra = fallback?.(slot, key, avoid);
       const fresh = (i) => lastOn.get(i.id) !== yesterday && (uses.get(i.id) || 0) < 2;
-      if (extra && !why(extra) && !takenToday.has(extra.id) && fresh(extra)) { done({ kind: "suggestion", item: extra, reason, skipped, closest, fromApp: true }, extra.id); continue; }
+      const okExtra = extra && !why(extra) && !takenToday.has(extra.id);
+      if (okExtra && fresh(extra)) { done({ kind: "suggestion", item: extra, reason, skipped, closest, fromApp: true }, extra.id); continue; }
       const recReady = recs.filter(canMake);
       if (recReady.length) { done({ kind: "suggestion", item: recReady[0], reason, skipped, closest }, recReady[0].id); continue; }
+      // Never empty while something safe fits: the app's pick even as a repeat, then a book idea one or two things short.
+      if (okExtra) { done({ kind: "suggestion", item: extra, reason, skipped, closest, fromApp: true }, extra.id); continue; }
+      const recShort = recs.map((i) => ({ i, s: shortOf(i, k) })).filter(({ s }) => !s.notReady.length && s.missing.length && s.missing.length <= MAX_SHORT)
+        .sort((a, b) => (lastOn.get(a.i.id) === yesterday) - (lastOn.get(b.i.id) === yesterday) || a.s.missing.length - b.s.missing.length)[0];
+      if (recShort) {
+        done({ kind: "suggestion", item: recShort.i, missing: recShort.s.missing, reason, skipped, closest }, recShort.i.id);
+        for (const m of recShort.s.missing) out.shopping.push({ name: m, for: recShort.i.title, date: key, who });
+        continue;
+      }
       const ideas = recs.map((i) => ({ item: i, missing: [...shortOf(i, k).notReady, ...shortOf(i, k).missing] })).sort((a, b) => a.missing.length - b.missing.length).slice(0, 3);
       plan[slot] = { kind: "gap", reason, skipped, closest, ideas };
     }
@@ -360,6 +435,20 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
     if (s.notReady.length) out.prep.push({ item: i, text: `Have ${s.notReady.join(" and ")} ready to plan ${i.title}.` });
   }
   return out;
+}
+
+// The plan's shopping as one line per item, with every meal it is for ("Tue: Quesadillas").
+export function shoppingLines(list, dayName = (d) => d) {
+  const by = new Map();
+  for (const x of list || []) {
+    const k = normName(x.name);
+    const e = by.get(k) || { name: x.name, store: x.store || "", for: [] };
+    const f = `${dayName(x.date)}: ${x.for}`;
+    if (!e.for.includes(f)) e.for.push(f);
+    if (x.store) e.store = x.store;
+    by.set(k, e);
+  }
+  return [...by.values()];
 }
 
 // A plan entry as the meal saved on the calendar.

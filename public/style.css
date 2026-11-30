@@ -693,3 +693,5 @@ dialog::backdrop { background: rgb(30 15 5 / .45); -webkit-backdrop-filter: blur
 .bucket-plan li { line-height: 1.35; }
 .bucket-plan li[data-kind="gap"] strong { color: var(--warn); }
 .meal-source { font-size: .8rem; }
+[data-testid=bucket-entry] .iconbtn { width: 34px; min-width: 34px; padding: 0; }
+@media (max-width: 400px) { [data-testid=bucket-entry] .art.sm { display: none; } }

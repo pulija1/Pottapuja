@@ -120,8 +120,78 @@ test("BKT-12 the buckets are saved and synced with the rest of the data", () => 
   assert.deepEqual(s.buckets, []);
   s.buckets = starterBuckets();
   const docs = encode(s);
-  assert.ok(docs.meta.buckets);
+  assert.ok(!docs.meta.buckets && JSON.parse(docs.meta.settings).buckets.length === s.buckets.length);
   const other = defaultState();
   decodeInto(other, docs);
   assert.equal(other.buckets.length, s.buckets.length);
+  assert.equal(other.settings.buckets, undefined);
+  // A phone on older code keeps settings keys it doesn't know, so the buckets survive its writes.
+  const old = JSON.parse(docs.meta.settings);
+  const oldPhone = { ...old, kidName: "K" };
+  const back = defaultState();
+  decodeInto(back, { meta: { settings: JSON.stringify(oldPhone) } });
+  assert.equal(back.buckets.length, s.buckets.length);
+});
+
+test("BKT-13 one ready lunch isn't packed every day: dishes one or two things short come first, then a repeat", () => {
+  const p = plan(["idli/dosa batter", "cheese"]);
+  const box = titles(p, "kid_lunchbox", SCHOOL);
+  assert.ok(box.filter((t) => t === "Idly").length <= 2, box.join(" | "));
+  assert.notEqual(box[0], box[1]);
+  // The baby's fruit: a fruit not in the kitchen is not "short", so only banana and pear are given.
+  const fruit = titles(plan(["banana", "pear"]), "baby_breakfast");
+  assert.ok(fruit.every((t) => t === "Banana" || t === "Pear"), fruit.join(" | "));
+});
+
+test("BKT-14 recommended leaves out dishes already on the list; cooked baby recipes aren't blocked as raw", async () => {
+  const { sameDish } = await import("../public/shared/buckets.js");
+  assert.ok(sameDish("Egg corn fried rice", "Egg corn rice"));
+  assert.ok(sameDish("Mini idlis", "Idly"));
+  assert.ok(sameDish("Cream cheese cucumber sandwich", "Cucumber cheese spread sandwich"));
+  assert.ok(!sameDish("Curd rice mash", "Rice"));
+  const items = starterBuckets();
+  const recs = recommendedFor(items, LIBRARY, "kid", "lunchbox", { limit: 200 });
+  assert.ok(!recs.some((r) => /^(mini idli|soft idli|egg corn fried rice)/i.test(r.title)), recs.map((r) => r.title).join(" | "));
+  const baby = recommendedFor(items, LIBRARY, "baby", "breakfast", { limit: 200 });
+  assert.ok(baby.filter((r) => /apple|carrot/i.test(r.needs.join(" "))).every((r) => itemSafety(r).safe));
+});
+
+test("BKT-15 nut-free school uses the swaps, and a dish can't be added twice", () => {
+  const p = plan(["cheese", "sunflower seeds", "orange"], { schoolNutFree: true });
+  const snacks = titles(p, "kid_snack", SCHOOL);
+  assert.ok(snacks.includes("Cheese with sunflower seeds") && snacks.includes("Orange"), snacks.join(" | "));
+  assert.ok(!snacks.some((t) => /nuts/.test(t)));
+  const items = starterBuckets();
+  assert.match(bucketItemProblems({ title: "apple", who: "baby", meal: "breakfast" }, items).join(" "), /already/);
+  const mango = bucketItemFrom({ title: "Mango", who: "baby", meal: "breakfast", served: "ripe, mashed" });
+  assert.deepEqual(mango.needs, ["mango"]);
+});
+
+test("BKT-16 review fixes: firm foods, kitchen names, add-on and made-ahead caps, the grown-ups' dinner", () => {
+  const baby = (title, served, needs = []) => itemSafety({ who: "baby", meal: "breakfast", title, needs, ready: [], served });
+  assert.ok(!baby("Apple", "ripe apple slices").safe);
+  assert.ok(!baby("Apple", "quartered apple").safe);
+  assert.ok(baby("Pear", "ripe pear, peeled").safe);
+  assert.ok(!baby("Atukulu", "dry poha, not cooked").safe);
+  assert.ok(!baby("Poha", "uncooked flakes").safe);
+  assert.ok(!baby("Cucumber sticks", "raw sticks").safe);
+  assert.ok(!baby("Grapes", "whole").safe);
+  const k = kitchenOf(["pasta sauce", "corn tortilla", "banana chips", "rice flour", "apple juice", "cheddar cheese", "frozen chicken nuggets"]);
+  for (const n of ["pasta", "corn", "banana", "rice", "apple"]) assert.ok(!k.has(n), n);
+  for (const n of ["cheese", "nuggets"]) assert.ok(k.has(n), n);
+  assert.equal(shortOf({ title: "Mango", needs: [], ready: [] }, kitchenOf([])).missing.length, 1);
+  // Nuggets: the days already planned count.
+  const days = { "2026-11-30": { meals: { kid_lunchbox: { title: "Idly + Nuggets", bucketId: "bk-kid-lunchbox-idly", addonId: "bk-kid-lunchbox-nuggets" } } },
+    "2026-12-01": { meals: { kid_lunchbox: { title: "Quesadillas + Nuggets", bucketId: "bk-kid-lunchbox-quesadillas", addonId: "bk-kid-lunchbox-nuggets" } } } };
+  const p = plan(["idli/dosa batter", "flour tortilla", "cheese", "bread", "cucumber", "cream cheese", "chicken nuggets", "macaroni", "waffle mix", "banana"], { days });
+  const sides = SCHOOL.filter((d) => p.days[d].kid_lunchbox.addon || days[d]?.meals.kid_lunchbox.addonId);
+  assert.ok(sides.length <= 3, sides.join(","));
+  assert.ok(!p.days["2026-12-02"].kid_lunchbox.addon);
+  // One batch of laddu isn't planned every day.
+  const items = starterBuckets().filter((i) => !(i.who === "kid" && i.meal === "snack" && i.title !== "Laddu"));
+  const l = plan(["laddu"], { items });
+  assert.ok(titles(l, "kid_snack").filter((t) => t === "Laddu").length <= 3);
+  // The grown-ups' dinner is checked with the older child's rules (whole nuts warn); their breakfast isn't.
+  assert.ok(itemSafety({ who: "adults", meal: "dinner", title: "Cashew pulao", needs: ["rice", "whole cashews"], ready: [] }).warnings.length > 0);
+  assert.ok(itemSafety({ who: "adults", meal: "breakfast", title: "Coffee", needs: [], ready: [] }).safe);
 });

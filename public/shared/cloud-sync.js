@@ -11,8 +11,7 @@ export const LISTS = ["shopping", "todos", "reminders", "savedRecipes"];
 // The freezer list lives in the meta document too, so the Firestore rules need no new document;
 // two phones changing different freezer items still merge item by item (see merge3).
 // The kitchen's use-by dates (pantryDates) are a map keyed by item, so two phones dating different items merge too.
-// The recipe buckets are one list of items with ids, so two phones adding to a bucket at once both keep theirs.
-export const META = ["pantry", "stores", "settings", "frozen", "pantryDates", "buckets"];   // "notified" stays per phone, so every phone still alerts
+export const META = ["pantry", "stores", "settings", "frozen", "pantryDates"];   // "notified" stays per phone, so every phone still alerts
 
 function hash(s) {
   let h = 0;
@@ -47,7 +46,7 @@ export function encode(state) {
     }
   }
   for (const [date, day] of Object.entries(state.days || {})) put(docFor("days", date), date, day);
-  for (const k of META) if (state[k] !== undefined) put("meta", k, state[k]);
+  for (const k of META) if (state[k] !== undefined) put("meta", k, k === "settings" && Array.isArray(state.buckets) ? { ...state[k], buckets: state.buckets } : state[k]);
   return out;
 }
 
@@ -82,11 +81,16 @@ export function decodeInto(state, docs) {
         if (!isObj(v) || !/^\d{4}-\d{2}-\d{2}$/.test(key)) continue;
         days[key] = { ...v, meals: isObj(v.meals) ? v.meals : {}, schedule: Array.isArray(v.schedule) ? v.schedule.filter(isObj) : [] };
       } else if (sec === "meta") {
-        if (key === "settings" && isObj(v)) meta.settings = v;
+        // The recipe buckets ride inside settings: a phone on older code keeps settings keys it
+        // doesn't know, so it can't drop them, and the list of items with ids merges item by item.
+        if (key === "settings" && isObj(v)) {
+          const { buckets, ...rest } = v;
+          meta.settings = rest;
+          if (Array.isArray(buckets)) meta.buckets = buckets.filter((x) => isObj(x) && typeof x.id === "string" && typeof x.title === "string");
+        }
         else if ((key === "pantry" || key === "stores") && Array.isArray(v)) meta[key] = v.filter((x) => typeof x === "string");
         else if (key === "frozen" && Array.isArray(v)) meta.frozen = v.filter((x) => isObj(x) && typeof x.name === "string");
         else if (key === "pantryDates" && isObj(v)) meta.pantryDates = Object.fromEntries(Object.entries(v).filter(([, e]) => isObj(e)));
-        else if (key === "buckets" && Array.isArray(v)) meta.buckets = v.filter((x) => isObj(x) && typeof x.id === "string" && typeof x.title === "string");
       } else if (isObj(v) && VALID[sec](v)) lists[sec].set(key, v);
     }
   }
@@ -101,7 +105,7 @@ export function decodeInto(state, docs) {
     state[sec] = [...kept, ...[...map.keys()].sort().map((k) => map.get(k))];
   }
   state.days = days;
-  if (meta.settings) state.settings = { ...state.settings, ...meta.settings };
+  if (meta.settings) { state.settings = { ...state.settings, ...meta.settings }; delete state.settings.buckets; }
   for (const k of ["pantry", "stores", "frozen", "pantryDates", "buckets"]) if (meta[k]) state[k] = meta[k];
   return JSON.stringify(encode(state)) !== before;
 }
