@@ -213,3 +213,12 @@ test("BKT-18 re-test: a dish typed by name finds its main food; shopping groups 
   const p = plan([], { items: [] });
   assert.equal(p.shopping.length, 0);
 });
+
+test("BKT-19 fruits on the baby's list that aren't in go on the shopping list; a dish typed by name doesn't", () => {
+  const items = [...starterBuckets(), bucketItemFrom({ title: "Ragi porridge", who: "baby", meal: "breakfast", served: "cooked soft" })];
+  const p = plan(["banana", "pear"], { items });
+  const names = p.shopping.map((x) => x.name);
+  for (const f of ["kiwi", "apple"]) assert.ok(names.includes(f), names.join(", "));
+  assert.ok(!names.includes("ragi porridge"));
+  assert.deepEqual(titles(p, "baby_breakfast").slice(0, 2), ["Banana", "Pear"]);
+});

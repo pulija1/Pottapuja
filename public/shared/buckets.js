@@ -13,7 +13,7 @@
 //   then a primary dish one or two items short (to buy), then the recommended bucket. When none
 //   fits, the slot is a gap with suggestions and the reason.
 
-import { normName } from "./shopping.js";
+import { normName, aisleFor } from "./shopping.js";
 import { checkRecipe } from "./safety.js";
 import { addDays, isSchoolDay } from "./dates.js";
 
@@ -436,6 +436,17 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
       plan[slot] = { kind: "gap", reason, skipped, closest, ideas };
     }
   }
+  // A food on a list that is served as it is (Maya's kiwi, a Costco snack) and isn't in the
+  // kitchen goes on the shopping list, so it's there next week. A cooked dish typed by name
+  // ("Ragi porridge") isn't something to buy, so it stays off.
+  const listed = new Set(out.shopping.map((x) => normName(x.name)));
+  for (const i of (items || []).filter((x) => x.bucket === "primary" && !x.addon && !x.ready?.length && (x.needs || []).length === 1)) {
+    if (!dates.length || itemSafety(i, { schoolNutFree }).safe === false || typeof allowed(i) === "string") continue;
+    const need = String(i.needs[0]).split("|")[0].trim();
+    if (kitchen.has(i.needs[0]) || listed.has(normName(need)) || !isBuyable(need, i)) continue;
+    listed.add(normName(need));
+    out.shopping.push({ name: need, for: i.title, date: dates[0], who: i.who, store: i.store || "", onHand: true });
+  }
   // Prep notes: a primary dish waiting on a make-ahead item ("have pasta sauce ready to plan Pasta").
   for (const i of (items || []).filter((x) => x.bucket === "primary" && x.ready?.length)) {
     const s = shortOf(i, kitchen);
@@ -443,6 +454,9 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
   }
   return out;
 }
+
+// Something to buy as it is: a fruit, a vegetable, milk or curd, or a packed snack from a store.
+export const isBuyable = (name, item = {}) => !!item.store || ["Fruits", "Vegetables", "Dairy & eggs"].includes(aisleFor(normName(name)));
 
 // The plan's shopping as one line per item, with every meal it is for ("Tue: Quesadillas").
 export function shoppingLines(list, dayName = (d) => d) {

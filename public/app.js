@@ -17,7 +17,7 @@ import { foodArt } from "./shared/food-art.js";
 import { lunchTurn } from "./shared/lunch-rotation.js";
 import { AGE_SECTIONS, SECTION_MEALS, REGULAR_GAP_DAYS, regularsFor, isRegular, toggleRegular, ageSection, regularsFirst } from "./shared/regulars.js";
 import { familyRecipesIn, familyRecipesForSlot, isFamilyRecipe, familyRecipeFrom, familyRecipeFields, familyRecipeProblems, upsertFamilyRecipe, FAMILY_MEALS, MORNING_KINDS, approvedWeeks, APPROVED_WEEKS_MIN, weekHistory, vegUsedInWeek, headlineVeg, newVegFirst, preferredFirst } from "./shared/family-recipes.js";
-import { BUCKET_WHO, BUCKET_MEALS, shoppingLines, starterBuckets, kitchenOf, shortOf, itemSafety, bucketOf, nextOrder, reorder, moveItem, recommendedFor, promoteBookIdea, planWeek, mealFromEntry, bucketItemProblems, bucketItemFrom } from "./shared/buckets.js";
+import { BUCKET_WHO, BUCKET_MEALS, shoppingLines, isBuyable, starterBuckets, kitchenOf, shortOf, itemSafety, bucketOf, nextOrder, reorder, moveItem, recommendedFor, promoteBookIdea, planWeek, mealFromEntry, bucketItemProblems, bucketItemFrom } from "./shared/buckets.js";
 import { SLOTS, emptyDay, getDay, dayHasPlan, markEdited, approveDay, unapproveDay, slotsFor, todosOn, MEAL_GROUPS, whoLabel, slotLabel, remindersOn, pendingFor, dayStatus } from "./shared/plan.js";
 
 const state = load();
@@ -2664,7 +2664,7 @@ function bucketStatus(i, kitchen) {
   const s = shortOf(i, kitchen);
   if (s.notReady.length) return { s: "prep", text: `🌙 Only when ${s.notReady.join(", ")} is ready` };
   // A dish typed by name only isn't bought as such: it's simply not in today.
-  if (s.missing.length === 1 && s.missing[0] === String(i.title).toLowerCase()) return { s: "short", text: "Not in the kitchen right now" };
+  if (s.missing.length === 1 && (i.needs || []).length <= 1 && !isBuyable(s.missing[0], i)) return { s: "short", text: "Not in the kitchen right now" };
   if (s.missing.length) return { s: "short", text: `🛒 Need ${s.missing.join(", ")}` };
   return { s: "ready", text: "✅ Can make it now" };
 }
