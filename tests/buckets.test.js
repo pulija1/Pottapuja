@@ -221,4 +221,5 @@ test("BKT-19 fruits on the baby's list that aren't in go on the shopping list; a
   for (const f of ["kiwi", "apple"]) assert.ok(names.includes(f), names.join(", "));
   assert.ok(!names.includes("ragi porridge"));
   assert.deepEqual(titles(p, "baby_breakfast").slice(0, 2), ["Banana", "Pear"]);
+  assert.deepEqual(shoppingLines(p.shopping).find((x) => x.name === "kiwi").for, ["Kiwi (to have in)"]);
 });

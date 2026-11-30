@@ -465,12 +465,13 @@ export function shoppingLines(list, dayName = (d) => d) {
     const k = normName(x.name);
     const e = by.get(k) || { name: x.name, store: x.store || "", for: [] };
     const d = e.for.find((y) => y.dish === x.for) || (e.for.push({ dish: x.for, days: [] }), e.for.at(-1));
-    if (!d.days.includes(dayName(x.date))) d.days.push(dayName(x.date));
+    // A food kept on hand for a list (Maya's kiwi) isn't for a planned day.
+    if (!x.onHand && !d.days.includes(dayName(x.date))) d.days.push(dayName(x.date));
     if (x.store) e.store = x.store;
     by.set(k, e);
   }
   // "Quesadillas (Tue, Thu)".
-  return [...by.values()].map((e) => ({ ...e, for: e.for.map((y) => `${y.dish} (${y.days.join(", ")})`) }));
+  return [...by.values()].map((e) => ({ ...e, for: e.for.map((y) => (y.days.length ? `${y.dish} (${y.days.join(", ")})` : `${y.dish} (to have in)`)) }));
 }
 
 // A plan entry as the meal saved on the calendar.
