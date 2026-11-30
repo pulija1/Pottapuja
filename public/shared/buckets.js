@@ -159,7 +159,10 @@ export function kitchenOf(names) {
   };
   // By the shopping list's name ("jam" is "mixed berry jam" there) and as typed ("jam" in "mixed fruit jam").
   const hasOne = (name) => hasName(normName(name)) || hasName(String(name || "").toLowerCase().trim());
-  return { has: (need) => String(need).split("|").some((alt) => hasOne(alt.trim())), size: set.size };
+  // A dish typed by name only ("Ragi porridge") is in when a kitchen name starts with its first word.
+  const first = (w) => String(w).toLowerCase().split(/[^a-z]+/).filter(Boolean)[0] || "";
+  const hasDish = (title) => hasOne(title) || (!!first(title) && all.some((k) => first(k) === first(title)));
+  return { has: (need) => String(need).split("|").some((alt) => hasOne(alt.trim())), hasDish, size: set.size };
 }
 
 // What an item is short of: { missing: [needs not in], notReady: [make-ahead items not in] }.
@@ -167,9 +170,10 @@ export function kitchenOf(names) {
 export function shortOf(item, kitchen) {
   const first = (n) => String(n).split("|")[0].trim();
   // A dish of the parent's with nothing listed needs itself ("Mango"), so it isn't always "ready".
-  const needs = (item.needs || []).length || (item.ready || []).length || item.recipeId || item.fromApp ? item.needs || [] : [String(item.title || "").toLowerCase()];
+  const named = !((item.needs || []).length || (item.ready || []).length || item.recipeId || item.fromApp);
+  if (named) return { missing: (kitchen.hasDish || kitchen.has)(item.title) ? [] : [String(item.title || "").toLowerCase()], notReady: [] };
   return {
-    missing: needs.filter((n) => !kitchen.has(n)).map(first),
+    missing: (item.needs || []).filter((n) => !kitchen.has(n)).map(first),
     notReady: (item.ready || []).filter((n) => !kitchen.has(n)).map(first),
   };
 }
@@ -328,7 +332,7 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
     const lastDinner = days?.[yesterday]?.meals?.family_dinner?.title || out.days[yesterday]?.family_dinner?.item?.title || "";
     const riceFromDinner = RICE_DISH.test(lastDinner);
     const has = (n) => kitchen.has(n) || (riceFromDinner && /cooked rice|leftover rice/.test(n));
-    const k = { has };
+    const k = { has, hasDish: (t) => kitchen.hasDish?.(t) || has(t) };
     const takenToday = new Set(Object.values(days?.[key]?.meals || {}).map((m) => m?.bucketId).filter(Boolean));
     for (const { who, meal, slot } of mealsOn(key)) {
       const already = days?.[key]?.meals?.[slot];
@@ -419,10 +423,9 @@ export function planWeek({ dates, items, kitchen, recommended = () => [], days =
       // Never empty while something safe fits: the app's pick even as a repeat, then a book idea one or two things short.
       if (okExtra) { done({ kind: "suggestion", item: extra, reason, skipped, closest, fromApp: true }, extra.id); continue; }
       const recShort = recs.map((i) => ({ i, s: shortOf(i, k) })).filter(({ s }) => !s.notReady.length && s.missing.length && s.missing.length <= MAX_SHORT)
-        .sort((a, b) => (lastOn.get(a.i.id) === yesterday) - (lastOn.get(b.i.id) === yesterday) || a.s.missing.length - b.s.missing.length)[0];
+        .sort((a, b) => avoid.has(a.i.id) - avoid.has(b.i.id) || a.s.missing.length - b.s.missing.length)[0];
       if (recShort) {
         done({ kind: "suggestion", item: recShort.i, missing: recShort.s.missing, reason, skipped, closest }, recShort.i.id);
-        for (const m of recShort.s.missing) out.shopping.push({ name: m, for: recShort.i.title, date: key, who });
         continue;
       }
       const ideas = recs.map((i) => ({ item: i, missing: [...shortOf(i, k).notReady, ...shortOf(i, k).missing] })).sort((a, b) => a.missing.length - b.missing.length).slice(0, 3);
@@ -443,12 +446,13 @@ export function shoppingLines(list, dayName = (d) => d) {
   for (const x of list || []) {
     const k = normName(x.name);
     const e = by.get(k) || { name: x.name, store: x.store || "", for: [] };
-    const f = `${dayName(x.date)}: ${x.for}`;
-    if (!e.for.includes(f)) e.for.push(f);
+    const d = e.for.find((y) => y.dish === x.for) || (e.for.push({ dish: x.for, days: [] }), e.for.at(-1));
+    if (!d.days.includes(dayName(x.date))) d.days.push(dayName(x.date));
     if (x.store) e.store = x.store;
     by.set(k, e);
   }
-  return [...by.values()];
+  // "Quesadillas (Tue, Thu)".
+  return [...by.values()].map((e) => ({ ...e, for: e.for.map((y) => `${y.dish} (${y.days.join(", ")})`) }));
 }
 
 // A plan entry as the meal saved on the calendar.

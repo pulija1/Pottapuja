@@ -1,7 +1,7 @@
 // Recipe buckets: each person's lists and the week planned from them (public/shared/buckets.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { starterBuckets, kitchenOf, shortOf, planWeek, itemSafety, bucketOf, reorder, moveItem, recommendedFor, promoteBookIdea, mealFromEntry, cleanBuckets, bucketItemFrom, bucketItemProblems, mealsOn } from "../public/shared/buckets.js";
+import { shoppingLines, starterBuckets, kitchenOf, shortOf, planWeek, itemSafety, bucketOf, reorder, moveItem, recommendedFor, promoteBookIdea, mealFromEntry, cleanBuckets, bucketItemFrom, bucketItemProblems, mealsOn } from "../public/shared/buckets.js";
 import { LIBRARY } from "../public/shared/recipes.js";
 import { defaultState } from "../public/store.js";
 import { encode, decodeInto } from "../public/shared/cloud-sync.js";
@@ -204,4 +204,12 @@ test("BKT-17 upgrading a phone that kept the buckets inside settings keeps them"
   assert.equal(s.buckets.length, starterBuckets().length);
   assert.equal(s.settings.buckets, undefined);
   assert.equal(JSON.parse(encode(s).meta.settings).buckets.length, starterBuckets().length);
+});
+
+test("BKT-18 re-test: a dish typed by name finds its main food; shopping groups days per dish; suggestions don't buy", () => {
+  assert.equal(shortOf({ title: "Ragi porridge", needs: [], ready: [] }, kitchenOf(["ragi flour"])).missing.length, 0);
+  const lines = (shoppingLines([{ name: "tortilla", for: "Quesadillas", date: "Tue" }, { name: "tortilla", for: "Quesadillas", date: "Thu" }]));
+  assert.deepEqual(lines[0].for, ["Quesadillas (Tue, Thu)"]);
+  const p = plan([], { items: [] });
+  assert.equal(p.shopping.length, 0);
 });

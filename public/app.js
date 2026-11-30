@@ -407,7 +407,10 @@ function renderHeader() {
 
 // ---------- sign-in & profile ----------
 function modal(testid, html, onClick) {
-  $(`dialog[data-testid=${testid}]`)?.close();
+  // The "close" event (which removes a dialog) comes later, so take the old one out now: otherwise
+  // reopening the profile after a save leaves two for a moment.
+  const old = $(`dialog[data-testid=${testid}]`);
+  if (old) { old.close(); old.remove(); }
   const dlg = document.createElement("dialog");
   dlg.dataset.testid = testid;
   dlg.innerHTML = html;
@@ -2646,7 +2649,10 @@ function fillWeekFromBuckets() {
   // Anything the buckets couldn't fill gets the usual kitchen suggestion.
   for (const k of keys) n += applySuggestions(k);
   commit();
-  const short = plan.shopping.length ? ` ${plan.shopping.length} item${plan.shopping.length > 1 ? "s" : ""} to buy: tap 🛒 on the Buckets tab.` : "";
+  // What's still to buy after this fill: the items for the dishes it planned that aren't on the list yet.
+  const onList = new Set(state.shopping.filter((i) => !i.bought).map((i) => normName(i.name)));
+  const toBuy = shoppingLines(plan.shopping).filter((x) => !onList.has(normName(x.name))).length;
+  const short = toBuy ? ` ${toBuy} item${toBuy > 1 ? "s" : ""} to buy: tap 🛒 on the Buckets tab.` : "";
   toast(n || swapped ? `Planned ${mealCount(n)} from your buckets. Approve each day when ready.${short}` : "Every meal this week is already planned.", n || swapped ? undo : null);
 }
 
