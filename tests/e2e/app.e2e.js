@@ -48,7 +48,8 @@ async function newContext({ weekView = false, ...opts } = {}) {
 }
 
 // Fresh browser context per test so localStorage starts empty. Collects console errors.
-async function open(server = mock, { today = TODAY, viewport } = {}) {
+// Most tests check the kitchen planner, so "Plan from my buckets" is off unless `buckets` (BUCKET-* tests).
+async function open(server = mock, { today = TODAY, viewport, buckets = false } = {}) {
   const ctx = await newContext(viewport ? { viewport } : {});
   const page = await ctx.newPage();
   const errors = [];
@@ -56,6 +57,7 @@ async function open(server = mock, { today = TODAY, viewport } = {}) {
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   await page.goto(`${server.url}?today=${today}`);
   await page.getByTestId("cal-grid").waitFor();
+  if (!buckets) await page.evaluate(() => { window.__mealPlanner.state.settings.bucketMode = false; });
   await unfoldAll(page);
   return { page, ctx, errors };
 }
@@ -1484,6 +1486,7 @@ test("E2E PREF-01 a gassy baby on iron-fortified cereal: Profile saves it, sugge
     claudeRecipe(), claudeRecipe({ title: "Cauliflower mash", ingredients: [{ name: "cauliflower", quantity: 50, unit: "g" }] })] });
   await page.goto(`${off.url}?today=${TODAY}`);
   await page.getByTestId("cal-grid").waitFor();
+  await page.evaluate(() => { window.__mealPlanner.state.settings.bucketMode = false; });
   await unfoldAll(page);
   await tid(page, "profile").click();
   await tid(page, "profile-dialog").waitFor();
@@ -1758,7 +1761,7 @@ test("E2E FAM-01 the family dinner idea comes from the kitchen, never a leftover
 // ---------- family recipes, approved weeks, one vegetable a week ----------
 const NEXT_WEEK = ["2026-10-25", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31"];
 // Opens the app with `seed` saved, without unfolding the sections.
-async function openSeeded(seed, { today = TODAY } = {}) {
+async function openSeeded(seed, { today = TODAY, buckets = false } = {}) {
   const ctx = await newContext({ viewport: { width: 390, height: 844 } });
   if (seed) await ctx.addInitScript((x) => { if (!localStorage.getItem("familyMealPlanner.v1")) localStorage.setItem("familyMealPlanner.v1", x); }, JSON.stringify({ version: 1, ...seed }));
   const page = await ctx.newPage();
@@ -1767,6 +1770,7 @@ async function openSeeded(seed, { today = TODAY } = {}) {
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   await page.goto(`${mock.url}?today=${today}`);
   await tid(page, "cal-grid").waitFor();
+  if (!buckets) await page.evaluate(() => { window.__mealPlanner.state.settings.bucketMode = false; });
   return { page, ctx, errors };
 }
 const mealsOf = (page, slot, keys = NEXT_WEEK) => page.evaluate(([s, ks]) => ks.map((k) => window.__mealPlanner.state.days[k]?.meals?.[s]?.recipeId || ""), [slot, keys]);
@@ -1949,5 +1953,49 @@ test("E2E HOUSE-04 a vegetable used in the week isn't suggested again that week 
   const clash = all.filter(([k, , id]) => k !== NEXT_WEEK[1] && headlineVeg(libraryById(id)) === monday);
   assert.deepEqual(clash, [], `${monday} again: ${clash.map((c) => c.join(" ")).join(", ")}`);
   assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("E2E BUCKET-01 the Buckets tab: lists per person, add an idea, plan the week from the lists, kept after reload", async () => {
+  const { page, ctx, errors } = await openSeeded({ pantry: ["idli/dosa batter", "flour tortilla", "cheese", "bread", "cucumber", "cream cheese", "banana", "pear", "rice", "poha", "curd", "goldfish", "egg", "milk"] }, { today: "2026-11-30", buckets: true });
+  await tid(page, "tab-buckets").click();
+  // The kid's lunchbox list is seeded from the parent's list.
+  await tid(page, "bucket-person-kid").click();
+  await tid(page, "bucket-meal-lunchbox").click();
+  const lunch = await page.locator("[data-testid=bucket-primary] [data-testid=bucket-entry]").count();
+  assert.equal(lunch, 9);
+  // Breakfast has no list yet: add the first idea.
+  await tid(page, "bucket-meal-breakfast").click();
+  assert.equal(await page.locator("[data-testid=bucket-primary] [data-testid=bucket-entry]").count(), 0);
+  const idea = await page.locator("[data-testid=bucket-recommended] [data-testid=bucket-entry]").first().getAttribute("data-id");
+  await page.locator("[data-testid=bucket-recommended] [data-testid=bucket-promote]").first().click();
+  assert.equal(await page.locator("[data-testid=bucket-primary] [data-testid=bucket-entry]").count(), 1);
+  // The baby's whole grapes are refused without a soft way to serve it.
+  await tid(page, "bucket-person-baby").click();
+  await tid(page, "bucket-add").click();
+  await tid(page, "bucket-title").fill("Grapes");
+  await tid(page, "bucket-needs").fill("grapes");
+  await tid(page, "bucket-save").click();
+  assert.match(await tid(page, "bucket-problems").innerText(), /choking/i);
+  await page.keyboard.press("Escape");
+  // Plan the week: lunchboxes from the list on school days only, the baby's fruit with how it's served.
+  await tid(page, "bucket-fill").click();
+  const days = await page.evaluate(() => window.__mealPlanner.state.days);
+  for (const d of ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]) {
+    assert.equal(days[d].meals.kid_lunchbox.fromBucket, "primary", d);
+    assert.match(days[d].meals.baby_breakfast.title, /Banana|Pear/);
+    assert.ok(days[d].meals.baby_breakfast.served);
+  }
+  assert.equal(days["2026-12-05"].meals.kid_lunchbox, undefined);
+  assert.equal(days["2026-12-01"].meals.kid_breakfast.bucketId.replace(/^bk-kid-breakfast-/, "book-"), idea);
+  // The calendar shows where each meal came from.
+  await tid(page, "tab-calendar").click();
+  await cell(page, "2026-12-01").click();
+  await page.evaluate(() => { for (const s of document.querySelectorAll("[data-testid^=meal-group-]:not([open]) > summary")) s.click(); });
+  assert.ok(await page.locator("[data-testid=meal-source][data-from=primary]").count() > 3);
+  await page.reload();
+  await tid(page, "cal-grid").waitFor();
+  assert.equal(await page.evaluate(() => window.__mealPlanner.state.buckets.filter((i) => i.who === "kid" && i.meal === "breakfast" && i.bucket === "primary").length), 1);
+  assert.deepEqual(errors.filter((e) => !/firebase|net::/i.test(e)), []);
   await ctx.close();
 });

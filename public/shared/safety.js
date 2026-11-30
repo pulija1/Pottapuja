@@ -80,7 +80,7 @@ const RULES = {
       message: "No tea or coffee for babies." },
     { rule: "choking-whole", level: "error",
       re: /\b(whole grapes?|grapes?|popcorn|raw carrot|carrot sticks?|whole peas|whole chana|chickpeas whole|cherry tomatoes|pomegranate seeds|raisins?|kismis|dates pieces|hard candy|murukku|chakli|boondi)\b/i,
-      message: "Choking hazard for an 8-month-old. Mash, puree or cook until soft." },
+      message: "Choking hazard for a baby. Mash, puree or cook until soft." },
     { rule: "spicy", level: "warning",
       re: /\b(green chill?i(es)?|red chill?i(es)?|chill?i powder|mirchi|pepper powder|black pepper|cayenne|garam masala)\b/i,
       message: "Keep baby food mild: leave out chilli and strong spices." },
@@ -172,7 +172,7 @@ export function checkRecipe(recipe, opts = {}) {
     }
     const texture = String(recipe.texture || "").toLowerCase();
     if (texture && !BABY_TEXTURES.some((t) => texture.includes(t))) {
-      add("warning", "texture", `Texture "${recipe.texture}" may be too firm for 8 months. Aim for mashed or soft.`, recipe.texture);
+      add("warning", "texture", `Texture "${recipe.texture}" may be too firm for a baby. Aim for mashed or soft.`, recipe.texture);
     }
   }
 
