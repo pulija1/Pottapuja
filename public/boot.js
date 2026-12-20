@@ -21,3 +21,11 @@
   window.addEventListener("error", function (e) { setTimeout(function () { show(e && e.message); }, 1500); });
   window.addEventListener("load", function () { setTimeout(function () { show(""); }, 6000); });
 })();
+
+// Keep a copy of the app's files so it opens from the home screen without internet (sw.js).
+// Only on the real site (https); local test runs keep plain network loading.
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("sw.js").catch(function (e) { console.warn("Offline copy not available", e); });
+  });
+}
