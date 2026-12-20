@@ -622,6 +622,13 @@ function profileDialog({ focusKey = false } = {}) {
       <div class="chips">${CUISINES.map((x) => `<label class="chk" style="min-height:0"><input type="checkbox" name="cuisine" value="${x.id}" ${picked.includes(x.id) ? "checked" : ""} data-testid="cuisine-${x.id}"> ${esc(x.label)}</label>`).join("")}</div>
       <button type="button" class="btn sm" data-sync="cuisines" data-testid="save-cuisines">Save cuisines</button>
     </details>`;
+  const installed = window.navigator.standalone === true || window.matchMedia?.("(display-mode: standalone)").matches;
+  const phoneApp = `<details data-testid="phone-app-section"><summary class="small">📲 App on your phone${installed ? " · on the home screen" : ""}</summary>
+      ${installed ? `<p class="small">You're using the home-screen app. It opens full screen and works without internet; sync catches up when you're back online.</p>` : `<p class="small"><strong>iPhone:</strong> open this page in <strong>Safari</strong>, tap the Share button <span aria-hidden="true">⬆️</span>, then <strong>Add to Home Screen</strong> and <strong>Add</strong>. The 🍛 Meals icon opens the planner full screen.</p>
+      <p class="small"><strong>Android:</strong> in Chrome, tap ⋮ then <strong>Add to Home screen</strong> (or <strong>Install app</strong>).</p>`}
+      <p class="small muted">The home-screen app keeps its own copy of the lists, separate from Safari. ${c.configured ? "Sign in with Google there once and family sync brings everything over." : "Download a backup here and restore it in the home-screen app to bring your lists over."}</p>
+      <button type="button" class="btn sm" data-sync="share-app" data-testid="share-app">Share the app link</button>
+    </details>`;
   const fam = c.family;
   const members = fam ? `<div class="stack" data-testid="family-members">
       <strong class="small">Family members</strong>
@@ -646,6 +653,7 @@ function profileDialog({ focusKey = false } = {}) {
     ${cuisines}
     ${appliances}
     ${aiKey}
+    ${phoneApp}
     <p class="small muted">A backup file is still handy: <button type="button" class="linkish" data-sync="export" data-testid="profile-export">Export backup</button></p>
     <div class="row between">
       ${c.user ? '<button type="button" class="btn ghost sm" data-sync="signout" data-testid="cloud-signout">Sign out of this phone</button>' : ""}
@@ -695,6 +703,14 @@ function profileDialog({ focusKey = false } = {}) {
         try { await cloud.removeMember(b.dataset.email); toast(`Removed ${b.dataset.email}.`); profileDialog(); }
         catch (err) { st.textContent = "⚠️ " + err.message; }
         break;
+      case "share-app": {
+        const url = location.origin + location.pathname;
+        try {
+          if (navigator.share) await navigator.share({ title: "Family Meal Planner", text: "Our family meal planner. Open in Safari and Add to Home Screen.", url });
+          else { await navigator.clipboard.writeText(url); toast("Link copied."); }
+        } catch (err) { if (err?.name !== "AbortError") toast("Couldn't share. The link is " + url); }
+        break;
+      }
       case "export": downloadBackup(); break;
       case "signout": await cloud.signOutCloud(); dlg.close(); toast("Signed out. Your data is still on this phone."); break;
       case "aikey-save": {

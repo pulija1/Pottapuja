@@ -34,6 +34,10 @@ Setup (once, free): [docs/firebase-setup.md](docs/firebase-setup.md). Until `pub
 
 GitHub Pages has no server, so the site can't hold an API key. Instead, tap the AI chip or 👤 → **Claude API key**, and paste a key from [console.anthropic.com](https://console.anthropic.com/settings/keys) → API Keys (Profile shows the three steps and a **🔑 Get a Claude key** button). A Claude.ai subscription doesn't include API use; the API is billed separately. The key is kept only in that browser (never synced to the family or put in backups), and the browser calls Claude directly with the same prompt, answer schema and age-safety screening as the server (`public/shared/ai-prompt.js`). Set a monthly spend limit in the Console. When the site has its own AI server, that is used first.
 
+### On the iPhone home screen
+
+Open the GitHub Pages link in Safari, tap Share, then **Add to Home Screen**. The 🍛 **Meals** icon opens the planner full screen like an app (`public/manifest.webmanifest`, icons in `public/icons/`). `public/sw.js` keeps the last copy of the app's files so it also opens without internet; it fetches from the network first, so updates show up on the next open. The home-screen app has its own storage, separate from Safari: sign in with Google there once (or restore a backup) to bring the lists over. 👤 Profile → **App on your phone** has the steps and a **Share the app link** button for family.
+
 ## Run it
 
 ```bash
